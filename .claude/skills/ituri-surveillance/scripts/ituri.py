@@ -49,10 +49,21 @@ def verifier_accord() -> None:
     aujourd_hui = dt.date.today()
     if not str(a.get("accorde_par", "")).strip():
         raise Erreur(f"{refus} (accorde_par vide).")
+    if not str(a.get("reference", "")).strip():
+        raise Erreur(f"{refus} (reference vide : numéro ou titre de l'accord signé).")
+    empreinte = str(a.get("empreinte_document_signe", "")).strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", empreinte):
+        raise Erreur(f"{refus} (empreinte_document_signe doit être le SHA-256 du document signé).")
+    copie = str(a.get("chemin_document_signe", "")).strip()
+    if copie:
+        if not Path(copie).is_file():
+            raise Erreur(f"{refus} (document signé introuvable : {copie}).")
+        if hashlib.sha256(Path(copie).read_bytes()).hexdigest() != empreinte:
+            raise Erreur(f"{refus} (le document signé ne correspond pas à empreinte_document_signe).")
     if debut > aujourd_hui:
         raise Erreur(f"{refus} (date d'accord dans le futur).")
     if fin < aujourd_hui:
-        raise Erreur(f"{refus} (accord expiré le {fin}).")
+        raise Erreur(f"{refus} (accord expiré le {fin} : supprimer les données réelles avec python export/purger.py).")
     if a.get("couvre_envoi_a_anthropic_avec_abonnement") is not True:
         raise Erreur(f"{refus} (envoi à Anthropic avec abonnement non couvert).")
     if a.get("reglage_entrainement_desactive") is not True:

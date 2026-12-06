@@ -7,6 +7,7 @@ Please report a vulnerability, or any surveillance data you find in this reposit
 ## What the design protects
 
 - **Real data stays off.** The tool and the R export refuse real data unless a complete, unexpired agreement file is recorded locally (`accord.local.json`, ignored by Git). Without it, only synthetic data is used, and the tool never falls back to it silently.
+- **The agreement is traceable.** The record names the signed agreement by its reference and the SHA-256 of the signed document; `python export/purger.py` deletes the real export and stored results when it ends.
 - **No data in the repository.** Exports, results and the agreement file are ignored by Git.
 - **A limited tool.** `ituri.py` uses the Python standard library only, opens no network connection and does not write to the data folder.
 
