@@ -1,0 +1,11 @@
+{
+  "_documentation": "Allowed columns of each table written by export/exporter.R. The tool refuses a table that has a column outside this list or lacks one of them, and the R export refuses to write it. No column may identify a person or a household: add a column only after a confidentiality review, in this file, the exporter and the tests.",
+  "observations": ["zs", "zone", "semaine", "date", "maladie", "libelle", "cas", "deces", "pop"],
+  "rapportage": ["semaine_ref", "zs", "zone", "a_rapporte", "sem_rapportees", "couverture", "couverture_4s", "manquantes_4s"],
+  "ruptures": ["semaine_ref", "zs", "zone", "positivite_base", "conf_egal_susp", "debut_rupture"],
+  "positivite": ["semaine_ref", "semaine", "brute", "corrigee", "zones_valides"],
+  "evolutions": ["semaine_ref", "maladie", "cas_province", "variation", "cas_base_comparable", "zones_comparables", "zones_comparables_avec_ligne"],
+  "alertes": ["semaine_ref", "zs", "zone", "maladie", "statut", "cas", "taux_100k"],
+  "journal": ["regle", "occurrences", "action"],
+  "conflits": ["zs", "zone", "semaine", "maladie", "valeurs"]
+}

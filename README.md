@@ -28,7 +28,7 @@ To ask questions or run the evaluation, start Claude Code from this folder in us
 claude --settings .claude/usage-settings.json
 ```
 
-`usage-settings.json` lets the agent run the tool without asking, refuses any other command that would need approval (`dontAsk` mode), forbids reading `evals/`, `data/`, `export/`, `tests/` and the agreement file, forbids editing any file, and blocks `grep`, `rg`, `find` and web access. Without it, the rules in `SKILL.md` are only instructions. Develop in the normal mode, without this file.
+`usage-settings.json` lets the agent run the tool (every subcommand, `verifier` included) without asking, refuses any other command that would need approval (`dontAsk` mode), forbids reading `evals/`, `data/`, `export/`, `tests/` and the agreement file, forbids editing any file, and blocks `grep`, `rg`, `find` and web access. Without it, the rules in `SKILL.md` are only instructions. Develop in the normal mode, without this file.
 
 These rules reduce what the agent can reach; they are not a sandbox. Claude Code's operating-system sandbox is not available on native Windows, and a determined command (for example a full path to `grep`) could still read a file. Check after each evaluation that the agent only called `ituri.py`.
 
@@ -37,7 +37,18 @@ The tools use the Python standard library only, have no network access, and refu
 ```
 python .claude/skills/ituri-surveillance/scripts/ituri.py situation
 python .claude/skills/ituri-surveillance/scripts/ituri.py serie --maladie IRA --zone BUNIA --de 30 --a 43
+python .claude/skills/ituri-surveillance/scripts/ituri.py verifier --ids r-... --texte '7084 cas d’IRA en S43' --question '...'
 ```
+
+### What the tool holds back
+
+- **Small death counts.** In zone-level outputs (`serie --zone`, `classement`), a number of deaths from 1 to 4 is replaced by `null` with `deces_masque: true`, and a warning says "moins de 5". Cases, zeros and province totals are not masked. The threshold is in `scripts/limites.json`. This is a provisional rule, to be validated with the data owners. Known limit: a province total minus the other zones can sometimes give back a masked value (secondary masking is not handled).
+- **Unlisted columns.** `scripts/colonnes_autorisees.json` lists the allowed columns of each exported table. The tool refuses a table with a column outside the list (or missing one), and the R export refuses to write it.
+- **Free text in conflicts.** The `valeurs` field of `conflits` should only hold the conflicting case totals ("12 / 15"). The tool passes them on as numbers (`cas_en_conflit`), and any other text is dropped, both by the export and by the tool.
+
+### Figure check
+
+`verifier` takes the draft answer and the `resultat_id`s it uses, looks for every number of the answer among the values of those stored results (at the precision written, a percentage against the stored fraction), and returns those not found in `non_verifies`. Numbers found only in the question are listed apart, as not checked. Small whole numbers (0 to 12), years, dates and week labels are not checked. The skill asks the agent to run it before answering and to mark unverified figures. Nothing enforces it: there is no server here. A found number is not a proof: it may match by chance or sit in the wrong place. Numbers from `catalogue`, which stores no result, show as unverified. The check is adapted from the WFP Chad data assistant's grounding check.
 
 ## Tests
 
@@ -48,7 +59,7 @@ python -m unittest discover -s tests
 Rscript export/tests/test_parite_outils.R --pipeline="<path to the pipeline>"
 ```
 
-The second command compares the tools with the pipeline across diseases, zones and weeks.
+`tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking, the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared, so masking does not affect it).
 
 ## Export the tables
 
