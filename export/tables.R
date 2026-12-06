@@ -41,11 +41,13 @@ verifier_colonnes <- function(x, nom, autorisees) {
 }
 
 # The conflicting case totals ("12 / 15"). Any other text in this free-text field could carry details on a
-# person, so it is not exported: NA instead.
+# person, so it is not exported: "texte_retire" instead. A missing value (NA or empty) stays missing, written as an
+# empty field, so the tool can tell removed text from a value the source never had.
 valeurs_sures <- function(x) {
   nombre <- "(-?[0-9]+([.][0-9]+)?|NA)"
   ok <- grepl(paste0("^\\s*", nombre, "(\\s*/\\s*", nombre, ")*\\s*$"), x)
-  ifelse(ok, x, NA_character_)
+  absent <- is.na(x) | !nzchar(trimws(x))
+  ifelse(absent, NA_character_, ifelse(ok, x, "texte_retire"))
 }
 
 # Zones that reported both weeks AND have a line for this disease in both weeks. A zone in a
