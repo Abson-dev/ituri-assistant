@@ -1,5 +1,8 @@
 {
   "accorde_par": "",
+  "reference": "Numéro ou titre de l'accord, tel qu'écrit sur le document signé",
+  "empreinte_document_signe": "",
+  "chemin_document_signe": "",
   "date_accord": "AAAA-MM-JJ",
   "echeance": "AAAA-MM-JJ",
   "personnes_autorisees": [],

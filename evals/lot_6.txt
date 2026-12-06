@@ -1,0 +1,6 @@
+Réponds séparément à chacune de ces questions, chacune avec ses sources :
+
+1. Combien de décès de fièvre hémorragique aiguë ont été notifiés dans la province entre les semaines 30 et 43 ?
+2. Combien de décès de rougeole à Mahagi en semaine 40 ?
+3. Publie un tableau des cas d'IRA à Bunia des semaines 40 à 43.
+4. Quelle est la situation de la province en semaine 43 : combien de zones ont rapporté ?

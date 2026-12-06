@@ -21,6 +21,13 @@ DONNEES = RACINE / "data" / "synthetic"
 SHA_REFERENCE = "e39b29d34a6f"
 
 
+def contient(ligne: dict, nom: str, valeur: float) -> bool:
+    """The exact value, or a range that holds it when the total includes masked counts."""
+    if ligne[nom] is not None:
+        return ligne[nom] == valeur
+    return ligne[f"{nom}_min"] <= valeur <= ligne[f"{nom}_max"]
+
+
 @unittest.skipUnless((DONNEES / "catalogue.json").is_file(), "Run export/exporter.R first.")
 class Outils(unittest.TestCase):
     @classmethod
@@ -82,6 +89,7 @@ class Outils(unittest.TestCase):
                 "accorde_par": "Test", "date_accord": (auj - dt.timedelta(days=1)).isoformat(),
                 "echeance": (auj + dt.timedelta(days=1)).isoformat(), "personnes_autorisees": ["Test"],
                 "couvre_envoi_a_anthropic_avec_abonnement": True, "reglage_entrainement_desactive": True, "exclusions": "",
+                "reference": "Accord test", "empreinte_document_signe": "a" * 64,
             }
             ecrire = lambda a: chemin.write_text(json.dumps(a), encoding="utf-8")
             ecrire(valide)
@@ -98,6 +106,9 @@ class Outils(unittest.TestCase):
                 {"echeance": (auj - dt.timedelta(days=1)).isoformat()},
                 {"date_accord": (auj + dt.timedelta(days=1)).isoformat()},
                 {"date_accord": "AAAA-MM-JJ"},
+                {"reference": ""},
+                {"empreinte_document_signe": "abc"},
+                {"chemin_document_signe": str(Path(t) / "absent.pdf")},
             ]
             for changement in cas_refuses:
                 ecrire({**valide, **changement})
@@ -120,7 +131,8 @@ class Outils(unittest.TestCase):
         self.assertEqual(m["IRA"]["cas_semaine"], 7084)
         self.assertEqual(round(100 * m["IRA"]["variation_zones_comparables"], 1), 5.8)
         self.assertEqual(m["FHA"]["cas_semaine"], 54)
-        self.assertEqual(m["FHA"]["deces_semaine"], 11)
+        # Exact on the dashboard; here exact only if no zone of the week has a masked count, otherwise a range.
+        self.assertTrue(contient(m["FHA"], "deces_semaine", 11), m["FHA"])
         self.assertEqual(m["FHA"]["cumul_cas"], 1133)
         self.assertEqual(m["PALUDISME SUSP"]["cumul_cas"], 1111656)
         s = r["resume"]
@@ -198,7 +210,38 @@ class Outils(unittest.TestCase):
     def test_seuils_et_conflits_explicites(self) -> None:
         self.assertIn("DPS", self.ok("catalogue")["seuils_alerte"]["meningite"])
         self.assertIn("rougeole", self.ok("situation")["resume"]["seuils_alerte"])
-        self.assertEqual(len(self.ok("qualite")["resume"]["conflits_a_arbitrer_avec_la_dps"]), 5)
+        conflits = self.ok("qualite")["resume"]["conflits_a_arbitrer_avec_la_dps"]
+        self.assertEqual(len(conflits), 5)
+        for c in conflits:
+            self.assertNotIn("valeurs", c)
+            self.assertGreaterEqual(len(c["cas_en_conflit"]), 2, c)
+
+    def test_petits_deces_masques_par_zone_et_province_en_fourchette(self) -> None:
+        with (self.donnees / "observations.csv").open(encoding="utf-8", newline="") as flux:
+            obs = list(csv.DictReader(flux))
+        petit = next((x for x in obs if 1 <= float(x["deces"]) <= 4), None)
+        if petit is None:
+            self.skipTest("No zone-week with 1 to 4 deaths in this export.")
+        s = petit["semaine"]
+        ligne = self.ok("serie", "--maladie", petit["maladie"], "--zone", petit["zs"], "--de", s, "--a", s)["lignes"][0]
+        self.assertIsNone(ligne["deces"])
+        self.assertTrue(ligne["deces_masque"])
+        self.assertEqual(ligne["cas"], float(petit["cas"]))
+        province = self.ok("serie", "--maladie", petit["maladie"], "--de", s, "--a", s)["lignes"][0]
+        attendu = sum(float(x["deces"]) for x in obs if x["maladie"] == petit["maladie"] and x["semaine"] == s)
+        self.assertIsNone(province["deces"])
+        self.assertGreaterEqual(province["deces_cellules_masquees"], 1)
+        self.assertTrue(contient(province, "deces", attendu), province)
+
+    def test_verifier_les_chiffres_du_tableau_de_bord_s43(self) -> None:
+        r = self.ok("situation", "--semaine", "43")
+        if not r["source"]["sha256"].startswith(SHA_REFERENCE):
+            self.skipTest("Synthetic base changed.")
+        texte = ("24 992 cas de paludisme suspect et 7 084 IRA en S43 ; confirmés sur suspects 54,1 % toutes zones, "
+                 "59,5 % hors ruptures ; 31 337 cas ailleurs.")
+        v = self.ok("verifier", "--ids", r["resultat_id"], "--texte", texte)
+        self.assertEqual(v["non_verifies"], ["31 337"])
+        self.assertEqual(v["chiffres_controles"], 5)
 
     def test_province_partielle_signalee(self) -> None:
         r = self.ok("serie", "--maladie", "IRA", "--de", "43", "--a", "43")
@@ -251,6 +294,14 @@ class Outils(unittest.TestCase):
         self.assertIn("inconnu", self.erreur("publier", "--ids", "r-000000000000", "--titre", "x"))
         self.assertIn("invalide", self.erreur("publier", "--ids", "../../secret", "--titre", "x"))
 
+    def test_publier_refuse_un_resultat_modifie(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "40", "--a", "41")
+        chemin = self.travail / "donnees" / "resultats" / f"{r['resultat_id']}.json"
+        charge = json.loads(chemin.read_text(encoding="utf-8"))
+        charge["lignes"][0] = {**charge["lignes"][0], "cas": 999999}
+        chemin.write_text(json.dumps(charge, ensure_ascii=False), encoding="utf-8")
+        self.assertIn("modifié", self.erreur("publier", "--ids", r["resultat_id"], "--titre", "x"))
+
     def test_titre_ne_sort_pas_du_dossier(self) -> None:
         r = self.ok("serie", "--maladie", "IRA", "--de", "40", "--a", "41")
         p = self.ok("publier", "--ids", r["resultat_id"], "--titre", "../../hors du dossier")
@@ -264,6 +315,100 @@ class Outils(unittest.TestCase):
         avant = {f.name: f.stat().st_mtime_ns for f in self.donnees.iterdir()}
         self.ok("situation")
         self.assertEqual(avant, {f.name: f.stat().st_mtime_ns for f in self.donnees.iterdir()})
+
+
+class Integrite(unittest.TestCase):
+    """Runs without an export: the identifier of a stored result must match its content."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ituri_outil", OUTIL)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_resultat_intact_accepte(self) -> None:
+        charge = {"outil": "serie", "filtres": {"maladie": "IRA"}, "lignes": [{"semaine": 40, "cas": 12}]}
+        self.m.verifier_integrite(self.m.identifiant_de(charge), charge)
+
+    def test_resultat_modifie_refuse(self) -> None:
+        charge = {"outil": "serie", "filtres": {"maladie": "IRA"}, "lignes": [{"semaine": 40, "cas": 12}]}
+        identifiant = self.m.identifiant_de(charge)
+        charge["lignes"][0]["cas"] = 13
+        with self.assertRaises(self.m.Erreur):
+            self.m.verifier_integrite(identifiant, charge)
+
+
+class Accord(unittest.TestCase):
+    """Runs without an export: the agreement record and the purge of real data."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ituri_outil_accord", OUTIL)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+        spec = importlib.util.spec_from_file_location("ituri_purger", RACINE / "export" / "purger.py")
+        cls.p = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.p)
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.t = Path(self.temp.name)
+        self.copie = self.t / "accord_signe.pdf"
+        self.copie.write_bytes(b"accord signe")
+        import hashlib
+        auj = dt.date.today()
+        self.valide = {
+            "accorde_par": "Direction provinciale de la santé", "reference": "Accord 2027-01",
+            "empreinte_document_signe": hashlib.sha256(b"accord signe").hexdigest(), "chemin_document_signe": str(self.copie),
+            "date_accord": (auj - dt.timedelta(days=1)).isoformat(), "echeance": (auj + dt.timedelta(days=30)).isoformat(),
+            "personnes_autorisees": ["analyste"], "couvre_envoi_a_anthropic_avec_abonnement": True,
+            "reglage_entrainement_desactive": True, "exclusions": "",
+        }
+        self.ancien = os.environ.get("ITURI_ACCORD")
+        os.environ["ITURI_ACCORD"] = str(self.t / "accord.json")
+
+    def tearDown(self) -> None:
+        if self.ancien is None:
+            os.environ.pop("ITURI_ACCORD", None)
+        else:
+            os.environ["ITURI_ACCORD"] = self.ancien
+        self.temp.cleanup()
+
+    def verifier(self, **changement) -> None:
+        (self.t / "accord.json").write_text(json.dumps({**self.valide, **changement}), encoding="utf-8")
+        self.m.verifier_accord()
+
+    def test_accord_complet_accepte(self) -> None:
+        self.verifier()
+
+    def test_reference_et_document_signe_exiges(self) -> None:
+        for changement in ({"reference": " "}, {"empreinte_document_signe": ""}, {"empreinte_document_signe": "0" * 64},
+                           {"chemin_document_signe": str(self.t / "absent.pdf")}):
+            with self.assertRaises(self.m.Erreur, msg=changement):
+                self.verifier(**changement)
+
+    def test_accord_expire_renvoie_a_la_purge(self) -> None:
+        with self.assertRaisesRegex(self.m.Erreur, "purger"):
+            self.verifier(echeance=(dt.date.today() - dt.timedelta(days=1)).isoformat())
+
+    def test_purge_supprime_les_donnees_reelles_et_les_resultats(self) -> None:
+        reelles, resultats = self.t / "data" / "reelles", self.t / "data" / "resultats"
+        reelles.mkdir(parents=True)
+        resultats.mkdir()
+        (reelles / "catalogue.json").write_text(json.dumps({"synthetique": False}), encoding="utf-8")
+        (resultats / "r-000000000000.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(len(self.p.purger(reelles, resultats)), 2)
+        self.assertFalse(reelles.exists() or resultats.exists())
+
+    def test_purge_refuse_un_export_synthetique(self) -> None:
+        synth = self.t / "data" / "synthetic"
+        synth.mkdir(parents=True)
+        (synth / "catalogue.json").write_text(json.dumps({"synthetique": True}), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.p.purger(synth, self.t / "data" / "resultats")
+        self.assertTrue(synth.exists())
 
 
 if __name__ == "__main__":

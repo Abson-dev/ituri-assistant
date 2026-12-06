@@ -25,6 +25,15 @@ appel <- function(...) {
   jsonlite::fromJSON(paste(sortie, collapse = "\n"))
 }
 
+# A death total that includes masked zone counts is given as a range (deces_min, deces_max): the pipeline's value
+# must lie in it. Otherwise the total is exact. A missing value (no line) stands for 0, as on the dashboard.
+dans_fourchette <- function(r, nom, attendu) {
+  exact <- r[[nom]]
+  bas <- if (is.null(r[[paste0(nom, "_min")]])) exact else dplyr::coalesce(exact, r[[paste0(nom, "_min")]])
+  haut <- if (is.null(r[[paste0(nom, "_max")]])) exact else dplyr::coalesce(exact, r[[paste0(nom, "_max")]])
+  expect_true(all(dplyr::coalesce(bas, 0) <= attendu & attendu <= dplyr::coalesce(haut, 0)))
+}
+
 cfg <- lire_config()
 ids <- nettoyer_ids(trouver_base(cfg), cfg)
 d <- ids$donnees
@@ -38,7 +47,7 @@ test_that("province series match the dashboard, except that a week with no line 
     a <- serie_cible(d, code, S)
     expect_equal(r$semaine, a$semaine)
     expect_equal(dplyr::coalesce(r$cas, 0), a$cas)
-    expect_equal(dplyr::coalesce(r$deces, 0), a$deces)
+    dans_fourchette(r, "deces", a$deces)
     expect_equal(r$zones_rapportees, a$zones)
     expect_equal(dplyr::coalesce(r$taux_100k, 0), a$cas / sum(ids$pop$pop_ref) * 1e5, tolerance = 1e-9)
     expect_setequal(r$semaine[!is.na(r$cas)], unique(d$semaine[d$maladie == code]))
@@ -80,11 +89,11 @@ test_that("weekly overview matches the report table and the dashboard", {
     expect_equal(nrow(m), nrow(t))
     # The report table shows 0 where the tool keeps "no line" as missing.
     expect_equal(dplyr::coalesce(m$cas_semaine, 0), m[[paste0("S", s)]])
-    expect_equal(dplyr::coalesce(m$deces_semaine, 0), m$dc_S)
+    dans_fourchette(m, "deces_semaine", m$dc_S)
     avec_ligne <- unique(d$maladie[d$semaine == s])
     expect_setequal(m$maladie[!is.na(m$cas_semaine)], intersect(m$maladie, avec_ligne))
     expect_equal(m$cumul_cas, m$cumul)
-    expect_equal(m$cumul_deces, m$cumul_dc)
+    dans_fourchette(m, "cumul_deces", m$cumul_dc)
     expect_equal(r$resume$zones_rapportees, dplyr::n_distinct(d$zs[d$semaine == s]))
   }
 })

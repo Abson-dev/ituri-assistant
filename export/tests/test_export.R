@@ -47,6 +47,19 @@ test_that("the export is synthetic and tied to the synthetic base", {
   for (f in reelles) expect_false(identical(cat_$source$sha256, digest::digest(file = f, algo = "sha256")))
 })
 
+test_that("every exported table has exactly its allowed columns, and conflicts carry numbers only", {
+  autorisees <- lire_colonnes_autorisees(file.path(racine, ".claude/skills/ituri-surveillance/scripts/colonnes_autorisees.json"))
+  expect_setequal(names(autorisees), unlist(cat_$tables))
+  for (nom in names(autorisees)) {
+    entete <- names(readr::read_csv(file.path(sortie, paste0(nom, ".csv")), n_max = 0, show_col_types = FALSE))
+    expect_setequal(entete, autorisees[[nom]])
+  }
+  expect_error(verifier_colonnes(cbind(obs, nom_patient = "x"), "observations", autorisees), "outside the allowed list")
+  v <- lire("conflits")$valeurs
+  expect_true(all(is.na(v) | v == "texte_retire" | valeurs_sures(v) == v))
+  expect_identical(valeurs_sures(c("12 / 15", "3 / NA", "M. X, 34 ans", "", NA)), c("12 / 15", "3 / NA", "texte_retire", NA, NA))
+})
+
 test_that("observations round-trip without loss", {
   expect_equal(nrow(obs), nrow(d))
   x <- dplyr::arrange(obs, zs, semaine, maladie)

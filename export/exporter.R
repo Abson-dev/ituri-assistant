@@ -91,7 +91,7 @@ journal <- ids$journal |>
   dplyr::transmute(regle = traduire_journal(regle), occurrences = n, action = traduire_journal(action))
 
 conflits <- ids$conflits |>
-  dplyr::transmute(zs, zone = nom_zone(zs), semaine = as.integer(numsem), maladie, valeurs)
+  dplyr::transmute(zs, zone = nom_zone(zs), semaine = as.integer(numsem), maladie, valeurs = valeurs_sures(valeurs))
 
 catalogue <- list(
   synthetique = !reelles,
@@ -110,16 +110,15 @@ catalogue <- list(
   tables = c("observations", "rapportage", "ruptures", "positivite", "evolutions", "alertes", "journal", "conflits")
 )
 
+autorisees <- lire_colonnes_autorisees(file.path(dirname(ici), ".claude/skills/ituri-surveillance/scripts/colonnes_autorisees.json"))
+tables_ecrites <- list(observations = observations, rapportage = rapportage, ruptures = ruptures, positivite = positivite,
+                       evolutions = evolutions, alertes = alertes, journal = journal, conflits = conflits)
+# Every table is checked before any file is written.
+for (nom in names(tables_ecrites)) verifier_colonnes(tables_ecrites[[nom]], nom, autorisees)
+
 dir.create(sortie, recursive = TRUE, showWarnings = FALSE)
 ecrire <- function(x, nom) readr::write_csv(x, file.path(sortie, paste0(nom, ".csv")), na = "")
-ecrire(observations, "observations")
-ecrire(rapportage, "rapportage")
-ecrire(ruptures, "ruptures")
-ecrire(positivite, "positivite")
-ecrire(evolutions, "evolutions")
-ecrire(alertes, "alertes")
-ecrire(journal, "journal")
-ecrire(conflits, "conflits")
+for (nom in names(tables_ecrites)) ecrire(tables_ecrites[[nom]], nom)
 jsonlite::write_json(catalogue, file.path(sortie, "catalogue.json"), auto_unbox = TRUE, pretty = TRUE)
 
 cat(sprintf("%s export written to %s\n  %d observations, %d zones, weeks %d-%d\n",

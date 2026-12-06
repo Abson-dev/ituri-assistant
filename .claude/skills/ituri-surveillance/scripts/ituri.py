@@ -3,6 +3,12 @@
 
 Standard library only, no network access. Every command prints one JSON object. Rule-based
 indicators are read from the export, never recomputed here; this file only filters and sums.
+
+Zone-week deaths below the threshold of limites.json are masked here, and every death total (province, period,
+ranking, overview) is summed from that masked table, as a range when it includes masked values.
+
+The figure check (verifier) compares a number written without a sign by absolute value, so it does not check that
+words such as hausse or baisse agree with the sign of the stored value.
 """
 
 from __future__ import annotations
@@ -21,9 +27,15 @@ from pathlib import Path
 from typing import Any
 
 RACINE = Path(__file__).resolve().parents[4]
+CHEMIN_LIMITES = Path(__file__).resolve().with_name("limites.json")
+CHEMIN_COLONNES = Path(__file__).resolve().with_name("colonnes_autorisees.json")
 MAX_LIGNES = 500
 BASE_MIN_VARIATION = 10  # Same threshold as the dashboard's change column.
 MALADIES_PALU_CONF = {"PALUDISME CONF"}
+# Version of the masking rule. Stored in every result, so a result produced under another rule or another threshold
+# is refused. 1: zone-week deaths masked, totals from raw values. 2: every death total built from the masked zone-week
+# table, as a range when it includes masked values.
+VERSION_REGLE_MASQUAGE = 2
 
 
 class Erreur(Exception):
@@ -49,10 +61,21 @@ def verifier_accord() -> None:
     aujourd_hui = dt.date.today()
     if not str(a.get("accorde_par", "")).strip():
         raise Erreur(f"{refus} (accorde_par vide).")
+    if not str(a.get("reference", "")).strip():
+        raise Erreur(f"{refus} (reference vide : numéro ou titre de l'accord signé).")
+    empreinte = str(a.get("empreinte_document_signe", "")).strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", empreinte):
+        raise Erreur(f"{refus} (empreinte_document_signe doit être le SHA-256 du document signé).")
+    copie = str(a.get("chemin_document_signe", "")).strip()
+    if copie:
+        if not Path(copie).is_file():
+            raise Erreur(f"{refus} (document signé introuvable : {copie}).")
+        if hashlib.sha256(Path(copie).read_bytes()).hexdigest() != empreinte:
+            raise Erreur(f"{refus} (le document signé ne correspond pas à empreinte_document_signe).")
     if debut > aujourd_hui:
         raise Erreur(f"{refus} (date d'accord dans le futur).")
     if fin < aujourd_hui:
-        raise Erreur(f"{refus} (accord expiré le {fin}).")
+        raise Erreur(f"{refus} (accord expiré le {fin} : supprimer les données réelles avec python export/purger.py).")
     if a.get("couvre_envoi_a_anthropic_avec_abonnement") is not True:
         raise Erreur(f"{refus} (envoi à Anthropic avec abonnement non couvert).")
     if a.get("reglage_entrainement_desactive") is not True:
@@ -61,6 +84,106 @@ def verifier_accord() -> None:
         raise Erreur(f"{refus} (personnes_autorisees vide).")
     if str(a.get("exclusions", "")).strip():
         raise Erreur(f"{refus} (exclusions pas encore prises en charge).")
+
+
+def lire_limites(chemin: Path = CHEMIN_LIMITES) -> dict[str, int]:
+    """The small-count rule (provisional, see limites.json). A missing or invalid file stops the tool: never unmasked."""
+    try:
+        seuil = json.loads(chemin.read_text(encoding="utf-8"))["masquer_deces_sous"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Erreur(f"Configuration {chemin.name} illisible : masquer_deces_sous attendu.") from exc
+    if type(seuil) is not int or seuil < 1:
+        raise Erreur(f"Configuration {chemin.name} : masquer_deces_sous doit être un entier d'au moins 1.")
+    if seuil == 2:
+        # With 2, a masked value could only be 1: the mask would hide nothing.
+        raise Erreur(f"Configuration {chemin.name} : masquer_deces_sous ne peut pas valoir 2 (une valeur masquée vaudrait 1).")
+    return {"seuil_deces": seuil}
+
+
+def regle_masquage(seuil: int) -> dict[str, int]:
+    return {"version": VERSION_REGLE_MASQUAGE, "seuil_deces": seuil}
+
+
+def masquer_deces(deces: float | None, seuil: int) -> tuple[float | None, bool]:
+    """Deaths from 1 to seuil - 1 in a zone become None, flagged as masked. Zero and missing stay as they are."""
+    if deces is not None and 0 < deces < seuil:
+        return None, True
+    return deces, False
+
+
+def total_deces(cellules: list[tuple[float | None, bool]], seuil: int, nom: str = "deces") -> dict[str, Any]:
+    """A death total over zone-week cells of the masked table, never over raw values.
+
+    Rule: a total must not reveal a masked cell. Without a masked cell, the exact sum. With k masked cells, only a
+    range: the visible sum plus k times 1 (low) or k times seuil - 1 (high), and the number k. Every total is thus a
+    function of the masked table alone, so no combination of totals can say more about a masked cell than the mask.
+    """
+    visibles = sum(v for v, masque in cellules if not masque and v is not None)
+    k = sum(1 for _, masque in cellules if masque)
+    if not k:
+        return {nom: visibles}
+    return {nom: None, f"{nom}_min": visibles + k, f"{nom}_max": visibles + k * (seuil - 1),
+            f"{nom}_cellules_masquees": k}
+
+
+def a_du_masque(ligne: dict[str, Any]) -> bool:
+    return bool(ligne.get("deces_masque")) or any(c.endswith("_cellules_masquees") for c in ligne)
+
+
+def repere_masquage(seuil: int, lignes: list[dict[str, Any]]) -> list[str]:
+    if not any(a_du_masque(ligne) for ligne in lignes):
+        return []
+    return [
+        f"Décès masqués : une semaine avec entre 1 et {seuil - 1} décès dans une zone de santé est donnée sans sa "
+        f"valeur (deces : null, deces_masque : true), soit moins de {seuil} décès, pour protéger les personnes. "
+        "Un total qui inclut de telles valeurs (province, période, cumul) est donné en fourchette : champs _min et "
+        "_max, et nombre de valeurs masquées incluses dans _cellules_masquees ; sa valeur exacte n'est jamais donnée. "
+        "Règle provisoire, à valider avec les propriétaires des données. Les cas ne sont pas masqués. "
+        "Ne cherche pas à retrouver une valeur masquée par différence."
+    ]
+
+
+def colonnes_autorisees(chemin: Path = CHEMIN_COLONNES) -> dict[str, list[str]]:
+    try:
+        brut = json.loads(chemin.read_text(encoding="utf-8"))
+        return {nom: list(colonnes) for nom, colonnes in brut.items() if not nom.startswith("_")}
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise Erreur(f"Configuration {chemin.name} illisible : refus de lire les tables.") from exc
+
+
+def verifier_colonnes(nom: str, colonnes: list[str], autorisees: dict[str, list[str]]) -> None:
+    """A table is read only if its columns are exactly those listed for it."""
+    if nom not in autorisees:
+        raise Erreur(f"Refus : la table {nom!r} n'est pas dans la liste des colonnes autorisées.")
+    hors = [c for c in colonnes if c not in autorisees[nom]]
+    if hors:
+        raise Erreur(f"Refus : la table {nom} a des colonnes hors de la liste autorisée ({', '.join(hors)}). "
+                     "Vérifier l'export avant de l'utiliser.")
+    manquantes = [c for c in autorisees[nom] if c not in colonnes]
+    if manquantes:
+        raise Erreur(f"Refus : la table {nom} n'a pas les colonnes attendues ({', '.join(manquantes)}). "
+                     "Relancer export/exporter.R.")
+
+
+VALEUR_CONFLIT = re.compile(r"-?\d+(?:\.\d+)?|NA")
+# Written by the R export in place of a non-numeric valeurs field. An empty field means the source had no value.
+TEXTE_RETIRE = "texte_retire"
+
+
+def lire_valeurs_conflit(texte: str) -> list[float | None] | None:
+    """The conflicting case totals, as numbers. Anything else in this free-text field is never passed on: None."""
+    morceaux = [m.strip() for m in texte.split("/")]
+    if not all(VALEUR_CONFLIT.fullmatch(m) for m in morceaux):
+        return None
+    return [None if m == "NA" else float(m) for m in morceaux]
+
+
+def etat_conflit(texte: str) -> tuple[list[float | None] | None, str]:
+    """The conflicting values and what the field held: numbers, nothing (missing in the source), or removed text."""
+    if not texte.strip():
+        return None, "absentes"
+    valeurs = lire_valeurs_conflit(texte)
+    return (valeurs, "numeriques") if valeurs is not None else (None, TEXTE_RETIRE)
 
 
 def normaliser(texte: str) -> str:
@@ -95,13 +218,28 @@ class Donnees:
         self.zones = {z["code"]: z for z in self.catalogue["zones"]}
         self.maladies = {m["code"]: m for m in self.catalogue["maladies"]}
         self.pop_totale = sum(z["population"] for z in self.zones.values())
+        self.seuil_deces = lire_limites()["seuil_deces"]
+        self.colonnes = colonnes_autorisees()
         self._tables: dict[str, list[dict[str, str]]] = {}
+        self._deces: dict[tuple[str, str, int], tuple[float | None, bool]] | None = None
 
     def table(self, nom: str) -> list[dict[str, str]]:
         if nom not in self._tables:
             with (self.dossier / f"{nom}.csv").open(encoding="utf-8", newline="") as flux:
-                self._tables[nom] = list(csv.DictReader(flux))
+                lecteur = csv.DictReader(flux)
+                verifier_colonnes(nom, list(lecteur.fieldnames or []), self.colonnes)
+                self._tables[nom] = list(lecteur)
         return self._tables[nom]
+
+    def deces_masques(self) -> dict[tuple[str, str, int], tuple[float | None, bool]]:
+        """Deaths by (disease, zone, week) after masking: the only table any death figure is built from."""
+        if self._deces is None:
+            brut: dict[tuple[str, str, int], float] = {}
+            for l in self.table("observations"):
+                cle = (l["maladie"], l["zs"], int(l["semaine"]))
+                brut[cle] = brut.get(cle, 0.0) + float(l["deces"])
+            self._deces = {cle: masquer_deces(v, self.seuil_deces) for cle, v in brut.items()}
+        return self._deces
 
     @property
     def source(self) -> dict[str, Any]:
@@ -189,6 +327,7 @@ def serie(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     debut, fin = d.periode(a.de, a.a)
     zones = [d.zone(z) for z in a.zone] if a.zone else None
     obs = [l for l in d.table("observations") if l["maladie"] == maladie and debut <= int(l["semaine"]) <= fin]
+    deces = d.deces_masques()
     lignes: list[dict[str, Any]] = []
     avertissements: list[str] = []
 
@@ -198,9 +337,10 @@ def serie(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
             ici = [l for l in obs if int(l["semaine"]) == s]
             # No line in any zone is not a confirmed zero. The dashboard draws these weeks as 0.
             cas = sum(float(l["cas"]) for l in ici) if ici else None
+            cellules = [deces[(maladie, z, s)] for z in sorted({l["zs"] for l in ici})]
             lignes.append({
                 "territoire": "Province", "semaine": s, "date": d.date(s), "cas": cas,
-                "deces": sum(float(l["deces"]) for l in ici) if ici else None,
+                **(total_deces(cellules, d.seuil_deces) if ici else {"deces": None}),
                 "taux_100k": cas / d.pop_totale * 1e5 if ici else None,
                 "zones_rapportees": rapporte[s], "zones_avec_ligne": len(ici),
                 "statut": "ligne_presente" if ici else "aucune_ligne_dans_la_base",
@@ -208,6 +348,7 @@ def serie(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         avertissements += repere_semaine_partielle(d, rapporte)
         if any(l["cas"] is None for l in lignes):
             avertissements.append("Valeur nulle = aucune ligne dans la base, ce qui n'est pas un zéro confirmé.")
+        avertissements += repere_masquage(d.seuil_deces, lignes)
     else:
         index = {(l["zs"], int(l["semaine"])): l for l in obs}
         for z in zones:
@@ -216,13 +357,16 @@ def serie(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
                 base = {"territoire": d.zones[z]["nom"], "code_zone": z, "semaine": s, "date": d.date(s)}
                 if ligne:
                     cas = float(ligne["cas"])
-                    lignes.append({**base, "cas": cas, "deces": float(ligne["deces"]),
+                    valeur, masque = deces[(maladie, z, s)]
+                    lignes.append({**base, "cas": cas, "deces": valeur, "deces_masque": masque,
                                    "taux_100k": cas / d.zones[z]["population"] * 1e5, "statut": "ligne_presente"})
                 else:
                     statut = "zone_a_rapporte_sans_cette_maladie" if z in d.zones_ayant_rapporte(s) else "zone_n_a_pas_rapporte"
-                    lignes.append({**base, "cas": None, "deces": None, "taux_100k": None, "statut": statut})
+                    lignes.append({**base, "cas": None, "deces": None, "deces_masque": False, "taux_100k": None,
+                                   "statut": statut})
         if any(l["cas"] is None for l in lignes):
             avertissements.append("Valeur nulle = aucune ligne dans la base, ce qui n'est pas un zéro confirmé.")
+        avertissements += repere_masquage(d.seuil_deces, lignes)
     avertissements += repere_rupture(d, maladie, fin, zones)
     return reponse(d, "serie", {"maladie": maladie, "zones": zones or "province", "de": debut, "a": fin}, lignes, avertissements)
 
@@ -232,22 +376,25 @@ def classement(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     debut, fin = d.periode(a.de, a.a)
     if not 1 <= a.top <= len(d.zones):
         raise Erreur(f"top doit être entre 1 et {len(d.zones)}.")
-    cumul: dict[str, dict[str, float]] = {}
+    cumul: dict[str, float] = {}
     for l in d.table("observations"):
         if l["maladie"] == maladie and debut <= int(l["semaine"]) <= fin:
-            c = cumul.setdefault(l["zs"], {"cas": 0.0, "deces": 0.0})
-            c["cas"] += float(l["cas"])
-            c["deces"] += float(l["deces"])
+            cumul[l["zs"]] = cumul.get(l["zs"], 0.0) + float(l["cas"])
+    # Deaths over the period are summed from the masked zone-week cells, as in serie --zone.
+    cellules: dict[str, list[tuple[float | None, bool]]] = {}
+    for (m, z, s), cellule in sorted(d.deces_masques().items()):
+        if m == maladie and debut <= s <= fin:
+            cellules.setdefault(z, []).append(cellule)
     n_semaines = fin - debut + 1
     presence = {z: 0 for z in d.zones}
     for s in range(debut, fin + 1):
         for z in d.zones_ayant_rapporte(s):
             presence[z] += 1
     lignes = [
-        {"zone": d.zones[z]["nom"], "code_zone": z, "cas": v["cas"], "deces": v["deces"],
-         "taux_100k": v["cas"] / d.zones[z]["population"] * 1e5,
+        {"zone": d.zones[z]["nom"], "code_zone": z, "cas": cas, **total_deces(cellules[z], d.seuil_deces),
+         "taux_100k": cas / d.zones[z]["population"] * 1e5,
          "semaines_rapportees": presence[z], "semaines_periode": n_semaines}
-        for z, v in cumul.items() if v["cas"] > 0
+        for z, cas in cumul.items() if cas > 0
     ]
     cle = "taux_100k" if a.mesure == "taux" else "cas"
     lignes.sort(key=lambda l: (-l[cle], l["code_zone"]))
@@ -260,6 +407,7 @@ def classement(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         avertissements.append(
             f"Rang à lire avec prudence, semaines manquantes dans : {', '.join(incompletes)}."
         )
+    avertissements += repere_masquage(d.seuil_deces, retenues)
     avertissements += repere_rupture(d, maladie, fin, None)
     return reponse(d, "classement", {"maladie": maladie, "de": debut, "a": fin, "mesure": a.mesure, "top": a.top}, retenues, avertissements)
 
@@ -270,12 +418,18 @@ def situation(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     totaux: dict[str, dict[str, float]] = {}
     for l in d.table("observations"):
         if int(l["semaine"]) <= s:
-            t = totaux.setdefault(l["maladie"], {"cumul": 0.0, "cumul_deces": 0.0, "deces": 0.0, "lignes": 0})
+            t = totaux.setdefault(l["maladie"], {"cumul": 0.0, "lignes": 0})
             t["cumul"] += float(l["cas"])
-            t["cumul_deces"] += float(l["deces"])
             if int(l["semaine"]) == s:
-                t["deces"] += float(l["deces"])
                 t["lignes"] += 1
+    # Deaths of the week and to date, from the masked zone-week cells only.
+    cellules_semaine: dict[str, list[tuple[float | None, bool]]] = {}
+    cellules_cumul: dict[str, list[tuple[float | None, bool]]] = {}
+    for (m, _, x), cellule in sorted(d.deces_masques().items()):
+        if x <= s:
+            cellules_cumul.setdefault(m, []).append(cellule)
+            if x == s:
+                cellules_semaine.setdefault(m, []).append(cellule)
     lignes = []
     for code, m in d.maladies.items():
         e, t = evo.get(code), totaux.get(code)
@@ -286,11 +440,11 @@ def situation(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         lignes.append({
             "maladie": m["nom"], "code": code,
             "cas_semaine": float(e["cas_province"]) if t["lignes"] else None,
-            "deces_semaine": t["deces"] if t["lignes"] else None,
+            **(total_deces(cellules_semaine[code], d.seuil_deces, "deces_semaine") if t["lignes"] else {"deces_semaine": None}),
             "zones_avec_ligne": t["lignes"],
             "variation_zones_comparables": variation, "zones_comparables": int(e["zones_comparables"]),
             "zones_comparables_avec_ligne": int(e["zones_comparables_avec_ligne"]),
-            "cumul_cas": t["cumul"], "cumul_deces": t["cumul_deces"],
+            "cumul_cas": t["cumul"], **total_deces(cellules_cumul[code], d.seuil_deces, "cumul_deces"),
         })
     presentes = d.zones_ayant_rapporte(s)
     absentes = [d.zones[z]["nom"] for z in sorted(set(d.zones) - presentes)]
@@ -316,6 +470,7 @@ def situation(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     ]
     if any(l["cas_semaine"] is None for l in lignes):
         avertissements.append("Valeur nulle = aucune ligne dans la base cette semaine, ce qui n'est pas un zéro confirmé.")
+    avertissements += repere_masquage(d.seuil_deces, lignes)
     return reponse(d, "situation", {"semaine": s}, lignes, avertissements, resume)
 
 
@@ -332,16 +487,25 @@ def qualite(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     ]
     lignes.sort(key=lambda l: (l["couverture_4_semaines"], l["couverture"], l["code_zone"]))
     ruptures = d.ruptures(s)
+    # The free-text field valeurs is passed on only as numbers: any other text could carry details on a person.
     conflits = [
-        {"zone": l["zone"], "semaine": int(l["semaine"]), "maladie": d.maladies.get(l["maladie"], {}).get("nom", l["maladie"]), "valeurs": l["valeurs"]}
+        {"zone": l["zone"], "semaine": int(l["semaine"]), "maladie": d.maladies.get(l["maladie"], {}).get("nom", l["maladie"]),
+         **dict(zip(("cas_en_conflit", "etat_valeurs"), etat_conflit(l["valeurs"])))}
         for l in d.table("conflits") if zone is None or l["zs"] == zone
     ]
+    avertissements = ["Une zone-semaine compte comme rapportée si la zone a soumis au moins une ligne."]
+    if any(c["etat_valeurs"] == TEXTE_RETIRE for c in conflits):
+        avertissements.append("Conflit avec des valeurs non numériques (cas_en_conflit : null, etat_valeurs : texte_retire) : "
+                              "texte retiré, à consulter avec la DPS hors de cet outil.")
+    if any(c["etat_valeurs"] == "absentes" for c in conflits):
+        avertissements.append("Conflit sans valeurs dans la base (cas_en_conflit : null, etat_valeurs : absentes) : "
+                              "rien n'a été retiré, la source ne donne pas les valeurs en conflit.")
     resume = {
         "zones_en_rupture": [{"zone": d.zones[z]["nom"], "depuis": x} for z, x in sorted(ruptures.items(), key=lambda v: v[1]) if zone is None or z == zone],
         "conflits_a_arbitrer_avec_la_dps": conflits,
         "journal_base_entiere": [{"regle": l["regle"], "occurrences": int(l["occurrences"]), "action": l["action"]} for l in d.table("journal")],
     }
-    return reponse(d, "qualite", {"semaine": s, "zone": zone or "toutes"}, lignes, ["Une zone-semaine compte comme rapportée si la zone a soumis au moins une ligne."], resume)
+    return reponse(d, "qualite", {"semaine": s, "zone": zone or "toutes"}, lignes, avertissements, resume)
 
 
 def catalogue(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
@@ -364,10 +528,10 @@ def reponse(d: Donnees, outil: str, filtres: dict[str, Any], lignes: list[dict[s
             avertissements: list[str], resume: dict[str, Any] | None = None) -> dict[str, Any]:
     if len(lignes) > MAX_LIGNES:
         raise Erreur(f"Résultat trop large ({len(lignes)} lignes, limite {MAX_LIGNES}) : réduire la période ou le nombre de zones.")
-    charge = {"outil": outil, "filtres": filtres, "source": d.source, "avertissements": avertissements, "resume": resume, "lignes": lignes}
+    charge = {"outil": outil, "filtres": filtres, "source": d.source, "regle_masquage": regle_masquage(d.seuil_deces),
+              "avertissements": avertissements, "resume": resume, "lignes": lignes}
     # Same request on the same base gives the same identifier.
-    empreinte = hashlib.sha256(json.dumps(charge, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    identifiant = f"r-{empreinte[:12]}"
+    identifiant = identifiant_de(charge)
     dossier = dossier_resultats(d)
     dossier.mkdir(parents=True, exist_ok=True)
     (dossier / f"{identifiant}.json").write_text(json.dumps(charge, ensure_ascii=False), encoding="utf-8")
@@ -375,24 +539,47 @@ def reponse(d: Donnees, outil: str, filtres: dict[str, Any], lignes: list[dict[s
     return {k: v for k, v in sortie.items() if v is not None}
 
 
+def identifiant_de(charge: dict[str, Any]) -> str:
+    """The identifier of a result is the start of the SHA-256 of its content."""
+    empreinte = hashlib.sha256(json.dumps(charge, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return f"r-{empreinte[:12]}"
+
+
+def verifier_integrite(identifiant: str, charge: dict[str, Any]) -> None:
+    """Refuses a stored result whose content no longer matches its identifier (edited after the tool wrote it)."""
+    if identifiant_de(charge) != identifiant:
+        raise Erreur(f"Résultat {identifiant} modifié après sa production : relancer l'outil qui l'a produit.")
+
+
 def dossier_resultats(d: Donnees) -> Path:
     return d.dossier.parent / "resultats"
 
 
-def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
-    """Writes files only from stored results, so a published table cannot hold invented values."""
-    sortie = Path(os.environ.get("ITURI_SORTIES", RACINE / "outputs"))
+def charger_resultats(d: Donnees, ids: list[str]) -> list[tuple[str, dict[str, Any]]]:
+    """Stored results, refused if unknown, edited after the tool wrote them, or produced on another base or under
+    another masking rule (version or threshold)."""
     resultats = []
-    for identifiant in a.ids:
+    for identifiant in ids:
         if not re.fullmatch(r"r-[0-9a-f]{12}", identifiant):
             raise Erreur(f"Identifiant invalide : {identifiant!r}.")
         chemin = dossier_resultats(d) / f"{identifiant}.json"
         if not chemin.is_file():
             raise Erreur(f"Résultat inconnu : {identifiant}. Relancer l'outil qui l'a produit.")
-        resultats.append((identifiant, json.loads(chemin.read_text(encoding="utf-8"))))
+        charge = json.loads(chemin.read_text(encoding="utf-8"))
+        verifier_integrite(identifiant, charge)
+        resultats.append((identifiant, charge))
     for _, r in resultats:
         if r["source"]["sha256"] != d.source["sha256"]:
             raise Erreur("Résultat produit sur une autre base : relancer l'outil.")
+        if r.get("regle_masquage") != regle_masquage(d.seuil_deces):
+            raise Erreur("Résultat produit sous une autre règle de masquage des décès (version ou seuil) : relancer l'outil.")
+    return resultats
+
+
+def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
+    """Writes files only from stored results, so a published table cannot hold invented values."""
+    sortie = Path(os.environ.get("ITURI_SORTIES", RACINE / "outputs"))
+    resultats = charger_resultats(d, a.ids)
 
     titre = " ".join(a.titre.split())
     if not titre:
@@ -423,6 +610,209 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     md_chemin.write_text("\n".join(md), encoding="utf-8")
     fichiers.insert(0, str(md_chemin))
     return {"ok": True, "outil": "publier", "fichiers": fichiers, "source": d.source}
+
+
+# Check of the figures of an answer, adapted from the grounding check of the WFP Chad data assistant
+# (wfp_agent/grounding.py). Every number the draft answer states is looked for, at the precision written, among the
+# numbers of the stored results it cites. The question is not a source: a number found only there is reported apart.
+# A found number is not a proof: it can be found by chance, and the check cannot tell whether it is in the right place.
+#
+# How a written number is read:
+# - Decimals stop before letters ("45.9pp" is 45.9). Scale words and suffixes (k, M, mn, bn, million, milliard,
+#   billion) count with or without a space ("2.5M", "1,2 milliard").
+# - A group of thousands starts with 1 to 3 digits: "1 234", "12 345 678" and "1,234" are one number each, while
+#   "En 2022 312 décès" holds 2022 and 312.
+# - "12,000" or "4.000" is read as thousands first. Its decimal reading counts only if a source holds that number with
+#   the same number of decimals. A source text is read the same way, so "17,255" never gives 17 and 255.
+# - Unit: a percentage is compared only with stored fractions (5,8 % with 0.058); a number followed by a count noun
+#   (décès, cas, ménages, personnes, enfants, femmes and their English forms) only with stored counts (cases, deaths,
+#   their totals and ranges). Any other number is compared with every stored number, at the precision written.
+# - Sign: a number written with a leading minus must match a negative stored value. A number written without a sign
+#   may match by absolute value, since "une baisse de 3,2 points" is a normal way to write -3,2. Words such as hausse
+#   or baisse are not checked against the sign.
+# Not checked, and counted in chiffres_non_controles: whole numbers from 0 to 12 written without %, decimals, scale or
+# count noun (ranks, numbers of zones or weeks), and years (4 digits without separator, 1990 to 2035, not followed by %
+# or a count noun). Dates, week labels (S43), result identifiers and fingerprints are removed before reading.
+DATE_TEXTE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?\b")
+IDENTIFIANTS = re.compile(r"\br-[0-9a-f]{12}\b|\b[0-9a-f]{12,64}\b")
+# French thousands separators: a space, no-break or narrow no-break space before a group of exactly 3 digits.
+ESPACES = "[ \u00a0\u202f]"
+NOMS_DE_COMPTE = (r"d[ée]c[èe]s|deaths?|cas|cases?|m[ée]nages?|households?|personnes?|people|enfants?|children|"
+                  r"femmes?|women")
+NOMBRE_TEXTE = re.compile(
+    r"(?:(?<![\w.,])(?P<signe>[-\u2212])|(?<![\w.,]))"
+    rf"(?P<int>\d{{1,3}}(?:,\d{{3}})+(?!\d|,\d)|\d{{1,3}}(?:{ESPACES}\d{{3}})+(?!\d)|\d+)"
+    r"(?:(?P<sep>[.,])(?P<dec>\d+))?"
+    r"(?:\s?(?P<echelle>milliards?|billions?|millions?|bn|mn|M|k)(?![^\W\d_]))?"
+    r"(?:\s*(?P<pct>%))?"
+    rf"(?P<nom>\s+(?i:{NOMS_DE_COMPTE})(?![^\W\d_]))?"
+)
+ECHELLES = {"milliard": 1e9, "milliards": 1e9, "billion": 1e9, "billions": 1e9, "bn": 1e9,
+            "million": 1e6, "millions": 1e6, "mn": 1e6, "M": 1e6, "k": 1e3}
+# Stated by the tool's own wording rather than by a table: rates are per 100 000 inhabitants.
+CONSTANTES = (100000.0,)
+# Kinds of stored numbers, from the key that holds them. A percentage may only match a fraction, a number followed by
+# a count noun only a count.
+CLES_FRACTION = ("variation", "couverture", "confirmes_sur_suspects", "brute", "corrigee")
+CLES_COMPTE = ("cas", "deces", "cumul_", "seuil_deces")
+
+
+def genre_de_cle(cle: str | None) -> str:
+    if cle is None or cle.endswith("_cellules_masquees"):
+        return "autre"
+    if cle.startswith(CLES_FRACTION):
+        return "fraction"
+    if cle.startswith("taux"):
+        return "taux"
+    if cle.startswith(CLES_COMPTE):
+        return "compte"
+    return "autre"
+
+
+def decimales(x: float) -> int:
+    """Number of decimals of a stored number as JSON writes it (12.0 has none, 4.058 has 3)."""
+    texte = repr(float(x))
+    if "e" in texte or "n" in texte:
+        return -1
+    return 0 if texte.endswith(".0") else len(texte.split(".")[1])
+
+
+class Nombre:
+    """A number written in a text: what is written, the values it can mean, its unit and whether it is checked."""
+
+    def __init__(self, m: re.Match) -> None:
+        nom = m["nom"] or ""
+        self.ecrit = m.group(0)[: len(m.group(0)) - len(nom)].strip()
+        self.pourcentage = bool(m["pct"])
+        self.compte = bool(nom)
+        self.genre = "fraction" if self.pourcentage else "compte" if self.compte else "autre"
+        self.candidats = candidats(m)
+        self.decimales = len(m["dec"]) if m["dec"] and not (m["echelle"] or m["pct"]) else 0
+        self.controle = not non_controle(m)
+
+    def genres_admis(self) -> set[str] | None:
+        if self.pourcentage:
+            return {"fraction"}
+        if self.compte:
+            return {"compte"}
+        return None
+
+
+def candidats(m: re.Match) -> list[tuple[float, float, int | None]]:
+    """The values a written number can mean: (value, rounding tolerance of how it is written, decimals a source must
+    have for this reading to count, or None)."""
+    brut, sep, dec = re.sub(ESPACES, "", m["int"]), m["sep"], m["dec"]
+    groupe_espace = len(brut) != len(m["int"])
+    entiers = brut.replace(",", "")
+    if sep and dec:
+        if not groupe_espace and "," not in brut and len(brut) <= 3 and len(dec) == 3:
+            # "4.000": thousands first, the decimal reading only against a source with 3 decimals.
+            sortie = [(float(entiers + dec), 0.5, None), (float(f"{entiers}.{dec}"), 0.0005, 3)]
+        else:
+            sortie = [(float(f"{entiers}.{dec}"), 0.5 * 10 ** -len(dec), None)]
+    elif brut.count(",") == 1 and not groupe_espace:
+        # "12,000": same rule.
+        a, b = brut.split(",")
+        sortie = [(float(a + b), 0.5, None), (float(f"{a}.{b}"), 0.0005, 3)]
+    else:
+        sortie = [(float(entiers), 0.5, None)]
+    echelle = ECHELLES.get(m["echelle"] or "", 1.0)
+    if m["pct"]:
+        echelle /= 100
+    signe = -1.0 if m["signe"] else 1.0
+    # With a scale or a percentage, the written decimals no longer say how a source writes the number.
+    return [(signe * v * echelle, tol * echelle, req if echelle == 1.0 else None) for v, tol, req in sortie]
+
+
+def non_controle(m: re.Match) -> bool:
+    """Small whole numbers without unit, and years, are not checked (see the rules above)."""
+    if m["pct"] or m["nom"] or m["echelle"] or m["dec"] or not m["int"].isdigit():
+        return False
+    valeur = int(m["int"])
+    if valeur <= 12:
+        return True
+    return not m["signe"] and len(m["int"]) == 4 and 1990 <= valeur <= 2035
+
+
+def nombres_du_texte(texte: str) -> list[Nombre]:
+    texte = IDENTIFIANTS.sub(" ", DATE_TEXTE.sub(" ", texte or ""))
+    return [Nombre(m) for m in NOMBRE_TEXTE.finditer(texte)]
+
+
+class Valeurs:
+    """The numbers an answer may state, read from the values of stored results (and the numbers in their texts)."""
+
+    def __init__(self, objets: list[Any], constantes: tuple[float, ...] = ()) -> None:
+        # (signed value, kind, decimals, decimal reading of an ambiguous "12,000")
+        self.entrees: list[tuple[float, str, int, bool]] = [(c, "autre", decimales(c), False) for c in constantes]
+        pile: list[tuple[str | None, Any]] = [(None, o) for o in objets]
+        while pile:
+            cle, x = pile.pop()
+            if isinstance(x, dict):
+                pile.extend(x.items())
+            elif isinstance(x, list):
+                pile.extend((cle, v) for v in x)
+            elif isinstance(x, bool) or x is None:
+                continue
+            elif isinstance(x, (int, float)):
+                self.entrees.append((float(x), genre_de_cle(cle), decimales(x), False))
+            elif isinstance(x, str):
+                for n in nombres_du_texte(x):
+                    for v, _, req in n.candidats:
+                        self.entrees.append((v, n.genre, req if req is not None else n.decimales, req is not None))
+
+    def contient(self, n: Nombre) -> bool:
+        genres = n.genres_admis()
+        for v, tol, req in n.candidats:
+            for s, genre, dec, ambigu in self.entrees:
+                if genres is not None and genre not in genres:
+                    continue
+                if (req is not None or ambigu) and dec != req:
+                    continue
+                if v < 0:
+                    if s < 0 and abs(v - s) <= tol + 1e-9:
+                        return True
+                elif abs(v - abs(s)) <= tol + 1e-9:
+                    return True
+        return False
+
+
+def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str = "") -> dict[str, Any]:
+    sources, dans_question = Valeurs(charges, CONSTANTES), Valeurs([question])
+    controles, non_controles, non_verifies, de_la_question = 0, 0, [], []
+    for n in nombres_du_texte(texte):
+        if not n.controle:
+            non_controles += 1
+            continue
+        controles += 1
+        if sources.contient(n):
+            continue
+        liste = de_la_question if dans_question.contient(n) else non_verifies
+        if n.ecrit not in liste:
+            liste.append(n.ecrit)
+    sans_controle = f"{non_controles} chiffre(s) non contrôlé(s) (entiers de 0 à 12 sans unité, années)"
+    if non_verifies:
+        bilan = f"{len(non_verifies)} chiffre(s) non trouvé(s) sur {controles} contrôlé(s) ; {sans_controle}."
+    else:
+        bilan = f"Les {controles} chiffre(s) contrôlé(s) sont trouvés dans les résultats ; {sans_controle}."
+    return {"chiffres_controles": controles, "chiffres_non_controles": non_controles, "non_verifies": non_verifies,
+            "repris_de_la_question_non_verifies": de_la_question, "tous_verifies": not non_verifies, "bilan": bilan}
+
+
+def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
+    """Checks the figures of a draft answer against the stored results it cites. Writes nothing."""
+    if not a.texte.strip():
+        raise Erreur("Le texte à vérifier est vide : passer la réponse complète avec --texte.")
+    resultats = charger_resultats(d, a.ids)
+    return {
+        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source,
+        **verifier_chiffres(a.texte, [r for _, r in resultats], a.question or ""),
+        "note": "Chiffre trouvé ne veut pas dire chiffre juste : il peut l'être par hasard ou être mal placé. "
+                "Un pourcentage n'est comparé qu'aux fractions, un nombre suivi de décès, cas, ménages, personnes, "
+                "enfants ou femmes qu'aux effectifs. Non contrôlés (comptés dans chiffres_non_controles) : entiers "
+                "de 0 à 12 sans % ni nom d'effectif, années ; ni dates, ni semaines écrites S43, ni identifiants. "
+                "Un chiffre repris de la question n'est pas vérifié.",
+    }
 
 
 def analyseur() -> argparse.ArgumentParser:
@@ -461,6 +851,12 @@ def analyseur() -> argparse.ArgumentParser:
     c.add_argument("--ids", nargs="+", required=True)
     c.add_argument("--titre", required=True)
     c.set_defaults(fonction=publier)
+
+    c = sous.add_parser("verifier", help="Vérifie les chiffres d'un brouillon de réponse contre des résultats enregistrés")
+    c.add_argument("--ids", nargs="+", required=True)
+    c.add_argument("--texte", required=True, help="La réponse complète, telle qu'elle sera donnée")
+    c.add_argument("--question", help="La question posée : ses chiffres sont signalés à part, jamais comptés comme vérifiés")
+    c.set_defaults(fonction=verifier)
     return p
 
 
