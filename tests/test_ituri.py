@@ -202,7 +202,36 @@ class Outils(unittest.TestCase):
     def test_seuils_et_conflits_explicites(self) -> None:
         self.assertIn("DPS", self.ok("catalogue")["seuils_alerte"]["meningite"])
         self.assertIn("rougeole", self.ok("situation")["resume"]["seuils_alerte"])
-        self.assertEqual(len(self.ok("qualite")["resume"]["conflits_a_arbitrer_avec_la_dps"]), 5)
+        conflits = self.ok("qualite")["resume"]["conflits_a_arbitrer_avec_la_dps"]
+        self.assertEqual(len(conflits), 5)
+        for c in conflits:
+            self.assertNotIn("valeurs", c)
+            self.assertGreaterEqual(len(c["cas_en_conflit"]), 2, c)
+
+    def test_petits_deces_masques_par_zone_et_province_inchangee(self) -> None:
+        with (self.donnees / "observations.csv").open(encoding="utf-8", newline="") as flux:
+            obs = list(csv.DictReader(flux))
+        petit = next((x for x in obs if 1 <= float(x["deces"]) <= 4), None)
+        if petit is None:
+            self.skipTest("No zone-week with 1 to 4 deaths in this export.")
+        s = petit["semaine"]
+        ligne = self.ok("serie", "--maladie", petit["maladie"], "--zone", petit["zs"], "--de", s, "--a", s)["lignes"][0]
+        self.assertIsNone(ligne["deces"])
+        self.assertTrue(ligne["deces_masque"])
+        self.assertEqual(ligne["cas"], float(petit["cas"]))
+        province = self.ok("serie", "--maladie", petit["maladie"], "--de", s, "--a", s)["lignes"][0]
+        attendu = sum(float(x["deces"]) for x in obs if x["maladie"] == petit["maladie"] and x["semaine"] == s)
+        self.assertEqual(province["deces"], attendu)
+
+    def test_verifier_les_chiffres_du_tableau_de_bord_s43(self) -> None:
+        r = self.ok("situation", "--semaine", "43")
+        if not r["source"]["sha256"].startswith(SHA_REFERENCE):
+            self.skipTest("Synthetic base changed.")
+        texte = ("24 992 cas de paludisme suspect et 7 084 IRA en S43 ; confirmés sur suspects 54,1 % toutes zones, "
+                 "59,5 % hors ruptures ; 31 337 cas ailleurs.")
+        v = self.ok("verifier", "--ids", r["resultat_id"], "--texte", texte)
+        self.assertEqual(v["non_verifies"], ["31 337"])
+        self.assertEqual(v["chiffres_controles"], 5)
 
     def test_province_partielle_signalee(self) -> None:
         r = self.ok("serie", "--maladie", "IRA", "--de", "43", "--a", "43")

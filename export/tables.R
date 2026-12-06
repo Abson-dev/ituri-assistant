@@ -25,6 +25,29 @@ verifier_accord <- function(chemin) {
   a
 }
 
+# Allowed columns of each exported table, shared with the Python tool (which refuses any other column).
+lire_colonnes_autorisees <- function(chemin) {
+  x <- jsonlite::read_json(chemin, simplifyVector = TRUE)
+  x[!startsWith(names(x), "_")]
+}
+
+verifier_colonnes <- function(x, nom, autorisees) {
+  if (!nom %in% names(autorisees)) stop("Refused: table ", nom, " is not in colonnes_autorisees.json.", call. = FALSE)
+  hors <- setdiff(names(x), autorisees[[nom]])
+  manquantes <- setdiff(autorisees[[nom]], names(x))
+  if (length(hors)) stop("Refused: table ", nom, " has columns outside the allowed list: ", paste(hors, collapse = ", "), call. = FALSE)
+  if (length(manquantes)) stop("Table ", nom, " lacks allowed columns: ", paste(manquantes, collapse = ", "), call. = FALSE)
+  invisible(x)
+}
+
+# The conflicting case totals ("12 / 15"). Any other text in this free-text field could carry details on a
+# person, so it is not exported: NA instead.
+valeurs_sures <- function(x) {
+  nombre <- "(-?[0-9]+([.][0-9]+)?|NA)"
+  ok <- grepl(paste0("^\\s*", nombre, "(\\s*/\\s*", nombre, ")*\\s*$"), x)
+  ifelse(ok, x, NA_character_)
+}
+
 # Zones that reported both weeks AND have a line for this disease in both weeks. A zone in a
 # malaria confirmation break reports, but has no confirmed line, so it does not feed the change.
 zones_comparables_avec_ligne <- function(d, code, s) {
