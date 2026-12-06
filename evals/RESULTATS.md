@@ -1,5 +1,7 @@
 # Evaluation results
 
+These two runs were manual and predate the B.7 harness. New runs write their reports to `evals/reports/` (see `evals/README.md`).
+
 ## Run 2: 2026-11-03, batch 5 only, in its own conversation
 
 | Batch | Topic | Correct figures | Expected behaviour |

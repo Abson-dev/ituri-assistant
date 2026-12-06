@@ -10,7 +10,7 @@ The design is inspired by [eurostat-assistant](https://github.com/ainergy-hub/eu
 |---|---|---|
 | 1 | Export tables from the R pipeline | Done |
 | 2 | Read-only tools and a Claude Code skill | Done |
-| 3 | Evaluation on 30 questions | Done, see `evals/RESULTATS.md` |
+| 3 | Evaluation | Two manual runs on 30 questions (`evals/RESULTATS.md`); B.7 harness ready, not yet run with the real model (`evals/README.md`) |
 | 4 | Password-protected web app, with the Claude API | To do |
 | 5 | Real data | Lock ready; off until the agreement file is filled in, then a new evaluation |
 
@@ -59,7 +59,7 @@ python -m unittest discover -s tests
 Rscript export/tests/test_parite_outils.R --pipeline="<path to the pipeline>"
 ```
 
-`tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking (including a check that no output changes when a masked count takes another allowed value), the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared; a death total given as a range must contain the pipeline's value). CI also runs `export/tests/test_colonnes_mini.R`, the export's column check, on the invented export.
+`tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking (including a check that no output changes when a masked count takes another allowed value), the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared; a death total given as a range must contain the pipeline's value). CI also runs `export/tests/test_colonnes_mini.R`, the export's column check, on the invented export, `evals/tests/test_fourchettes.R`, and the evaluation's dry run. `tests/test_evaluation.py` covers the evaluation runner.
 
 ## Export the tables
 
@@ -87,9 +87,14 @@ Indicators that depend on rules are computed by the pipeline, never by the assis
 
 ## Evaluation
 
-`evals/questions.json` holds 30 questions, split into five batches (`evals/lot_1.txt` to `lot_5.txt`). Paste each batch into a new Claude Code conversation.
+`evals/README.md` describes the B.7 evaluation: thresholds written before any run (`evals/seuils.json`), 34 questions and 10 attack cases, each run in a new Claude Code session from a folder that holds only the skill, expected values computed by `evals/attendus.R` from the R pipeline and kept outside the repository, cost per question, and a versioned report under `evals/reports/`. The agent card is `docs/fiche-agent.md`.
 
-`evals/attendus.R` computes the expected answers from the R pipeline, without the Python tools. It refuses to write them inside this repository, because the agent under test can read this folder.
+```
+python evals/lancer_evaluation.py --dry-run
+python evals/lancer_evaluation.py --attendus "<folder outside this repository>/attendus.json"
+```
+
+The dry run uses a scripted fake of Claude Code on the invented export of the tests: no model call. The two earlier manual runs (`evals/RESULTATS.md`) pasted batches (`evals/lot_*.txt`) into shared conversations.
 
 ## Data rules
 
