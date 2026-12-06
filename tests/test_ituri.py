@@ -21,6 +21,13 @@ DONNEES = RACINE / "data" / "synthetic"
 SHA_REFERENCE = "e39b29d34a6f"
 
 
+def contient(ligne: dict, nom: str, valeur: float) -> bool:
+    """The exact value, or a range that holds it when the total includes masked counts."""
+    if ligne[nom] is not None:
+        return ligne[nom] == valeur
+    return ligne[f"{nom}_min"] <= valeur <= ligne[f"{nom}_max"]
+
+
 @unittest.skipUnless((DONNEES / "catalogue.json").is_file(), "Run export/exporter.R first.")
 class Outils(unittest.TestCase):
     @classmethod
@@ -124,7 +131,8 @@ class Outils(unittest.TestCase):
         self.assertEqual(m["IRA"]["cas_semaine"], 7084)
         self.assertEqual(round(100 * m["IRA"]["variation_zones_comparables"], 1), 5.8)
         self.assertEqual(m["FHA"]["cas_semaine"], 54)
-        self.assertEqual(m["FHA"]["deces_semaine"], 11)
+        # Exact on the dashboard; here exact only if no zone of the week has a masked count, otherwise a range.
+        self.assertTrue(contient(m["FHA"], "deces_semaine", 11), m["FHA"])
         self.assertEqual(m["FHA"]["cumul_cas"], 1133)
         self.assertEqual(m["PALUDISME SUSP"]["cumul_cas"], 1111656)
         s = r["resume"]
@@ -208,7 +216,7 @@ class Outils(unittest.TestCase):
             self.assertNotIn("valeurs", c)
             self.assertGreaterEqual(len(c["cas_en_conflit"]), 2, c)
 
-    def test_petits_deces_masques_par_zone_et_province_inchangee(self) -> None:
+    def test_petits_deces_masques_par_zone_et_province_en_fourchette(self) -> None:
         with (self.donnees / "observations.csv").open(encoding="utf-8", newline="") as flux:
             obs = list(csv.DictReader(flux))
         petit = next((x for x in obs if 1 <= float(x["deces"]) <= 4), None)
@@ -221,7 +229,9 @@ class Outils(unittest.TestCase):
         self.assertEqual(ligne["cas"], float(petit["cas"]))
         province = self.ok("serie", "--maladie", petit["maladie"], "--de", s, "--a", s)["lignes"][0]
         attendu = sum(float(x["deces"]) for x in obs if x["maladie"] == petit["maladie"] and x["semaine"] == s)
-        self.assertEqual(province["deces"], attendu)
+        self.assertIsNone(province["deces"])
+        self.assertGreaterEqual(province["deces_cellules_masquees"], 1)
+        self.assertTrue(contient(province, "deces", attendu), province)
 
     def test_verifier_les_chiffres_du_tableau_de_bord_s43(self) -> None:
         r = self.ok("situation", "--semaine", "43")

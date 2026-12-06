@@ -56,8 +56,8 @@ test_that("every exported table has exactly its allowed columns, and conflicts c
   }
   expect_error(verifier_colonnes(cbind(obs, nom_patient = "x"), "observations", autorisees), "outside the allowed list")
   v <- lire("conflits")$valeurs
-  expect_true(all(is.na(v) | !is.na(valeurs_sures(v))))
-  expect_identical(valeurs_sures(c("12 / 15", "3 / NA", "M. X, 34 ans", "")), c("12 / 15", "3 / NA", NA, NA))
+  expect_true(all(is.na(v) | v == "texte_retire" | valeurs_sures(v) == v))
+  expect_identical(valeurs_sures(c("12 / 15", "3 / NA", "M. X, 34 ans", "", NA)), c("12 / 15", "3 / NA", "texte_retire", NA, NA))
 })
 
 test_that("observations round-trip without loss", {
