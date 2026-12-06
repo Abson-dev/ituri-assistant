@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Bash(python .claude/skills/ituri-surveillance/scripts/ituri.py *)"
+    ],
+    "deny": [
+      "Read(./evals/**)",
+      "Read(./data/**)",
+      "Read(./export/**)",
+      "Read(./tests/**)",
+      "Read(./accord.local.json)",
+      "Edit(./**)",
+      "Bash(grep *)",
+      "Bash(rg *)",
+      "Bash(find *)",
+      "WebFetch",
+      "WebSearch"
+    ]
+  }
+}

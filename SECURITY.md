@@ -13,6 +13,6 @@ Please report a vulnerability, or any surveillance data you find in this reposit
 ## What it does not protect
 
 - **Tool results leave the computer.** They are sent to Anthropic as part of the Claude Code conversation. Agree this with the data owners before any real data.
-- **The agent is not sandboxed.** In Claude Code it keeps shell and file access: the rules that it uses only the tool and never reads `evals/` are instructions in `SKILL.md`, not technical limits.
+- **The agent is not sandboxed.** In the normal mode, Claude Code keeps shell and file access, and the rules in `SKILL.md` are only instructions. The usage mode (`claude --settings .claude/usage-settings.json`, see the README) adds permission rules: tool only, no reading of `evals/`, `data/`, `export/`, `tests/` or the agreement file, no edits. They reduce what the agent can reach but are not an operating-system sandbox.
 - **Small counts are not masked.** Cases and deaths by zone and week can concern one or two people.
 - **Answers can be wrong.** Figures are not checked automatically against the tool results: check the sources under each answer.

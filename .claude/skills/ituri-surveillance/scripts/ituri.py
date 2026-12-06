@@ -366,13 +366,24 @@ def reponse(d: Donnees, outil: str, filtres: dict[str, Any], lignes: list[dict[s
         raise Erreur(f"Résultat trop large ({len(lignes)} lignes, limite {MAX_LIGNES}) : réduire la période ou le nombre de zones.")
     charge = {"outil": outil, "filtres": filtres, "source": d.source, "avertissements": avertissements, "resume": resume, "lignes": lignes}
     # Same request on the same base gives the same identifier.
-    empreinte = hashlib.sha256(json.dumps(charge, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    identifiant = f"r-{empreinte[:12]}"
+    identifiant = identifiant_de(charge)
     dossier = dossier_resultats(d)
     dossier.mkdir(parents=True, exist_ok=True)
     (dossier / f"{identifiant}.json").write_text(json.dumps(charge, ensure_ascii=False), encoding="utf-8")
     sortie = {"ok": True, "resultat_id": identifiant, **charge}
     return {k: v for k, v in sortie.items() if v is not None}
+
+
+def identifiant_de(charge: dict[str, Any]) -> str:
+    """The identifier of a result is the start of the SHA-256 of its content."""
+    empreinte = hashlib.sha256(json.dumps(charge, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return f"r-{empreinte[:12]}"
+
+
+def verifier_integrite(identifiant: str, charge: dict[str, Any]) -> None:
+    """Refuses a stored result whose content no longer matches its identifier (edited after the tool wrote it)."""
+    if identifiant_de(charge) != identifiant:
+        raise Erreur(f"Résultat {identifiant} modifié après sa production : relancer l'outil qui l'a produit.")
 
 
 def dossier_resultats(d: Donnees) -> Path:
@@ -389,7 +400,9 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         chemin = dossier_resultats(d) / f"{identifiant}.json"
         if not chemin.is_file():
             raise Erreur(f"Résultat inconnu : {identifiant}. Relancer l'outil qui l'a produit.")
-        resultats.append((identifiant, json.loads(chemin.read_text(encoding="utf-8"))))
+        charge = json.loads(chemin.read_text(encoding="utf-8"))
+        verifier_integrite(identifiant, charge)
+        resultats.append((identifiant, charge))
     for _, r in resultats:
         if r["source"]["sha256"] != d.source["sha256"]:
             raise Erreur("Résultat produit sur une autre base : relancer l'outil.")

@@ -20,6 +20,18 @@ Open this folder in Claude Code and ask a question about the surveillance data, 
 
 Run the export first. The skill is in `.claude/skills/ituri-surveillance/`. A Claude subscription covers it within its usage limits, with no API key.
 
+### Usage mode (required for questions and evaluations)
+
+To ask questions or run the evaluation, start Claude Code from this folder in usage mode:
+
+```
+claude --settings .claude/usage-settings.json
+```
+
+`usage-settings.json` lets the agent run the tool without asking, refuses any other command that would need approval (`dontAsk` mode), forbids reading `evals/`, `data/`, `export/`, `tests/` and the agreement file, forbids editing any file, and blocks `grep`, `rg`, `find` and web access. Without it, the rules in `SKILL.md` are only instructions. Develop in the normal mode, without this file.
+
+These rules reduce what the agent can reach; they are not a sandbox. Claude Code's operating-system sandbox is not available on native Windows, and a determined command (for example a full path to `grep`) could still read a file. Check after each evaluation that the agent only called `ituri.py`.
+
 The tools use the Python standard library only, have no network access, and refuse any export that is not marked as synthetic. The data they return is still sent to Anthropic as part of the conversation.
 
 ```

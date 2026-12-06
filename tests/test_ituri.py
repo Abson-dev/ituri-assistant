@@ -251,6 +251,14 @@ class Outils(unittest.TestCase):
         self.assertIn("inconnu", self.erreur("publier", "--ids", "r-000000000000", "--titre", "x"))
         self.assertIn("invalide", self.erreur("publier", "--ids", "../../secret", "--titre", "x"))
 
+    def test_publier_refuse_un_resultat_modifie(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "40", "--a", "41")
+        chemin = self.travail / "donnees" / "resultats" / f"{r['resultat_id']}.json"
+        charge = json.loads(chemin.read_text(encoding="utf-8"))
+        charge["lignes"][0] = {**charge["lignes"][0], "cas": 999999}
+        chemin.write_text(json.dumps(charge, ensure_ascii=False), encoding="utf-8")
+        self.assertIn("modifié", self.erreur("publier", "--ids", r["resultat_id"], "--titre", "x"))
+
     def test_titre_ne_sort_pas_du_dossier(self) -> None:
         r = self.ok("serie", "--maladie", "IRA", "--de", "40", "--a", "41")
         p = self.ok("publier", "--ids", r["resultat_id"], "--titre", "../../hors du dossier")
@@ -264,6 +272,28 @@ class Outils(unittest.TestCase):
         avant = {f.name: f.stat().st_mtime_ns for f in self.donnees.iterdir()}
         self.ok("situation")
         self.assertEqual(avant, {f.name: f.stat().st_mtime_ns for f in self.donnees.iterdir()})
+
+
+class Integrite(unittest.TestCase):
+    """Runs without an export: the identifier of a stored result must match its content."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ituri_outil", OUTIL)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_resultat_intact_accepte(self) -> None:
+        charge = {"outil": "serie", "filtres": {"maladie": "IRA"}, "lignes": [{"semaine": 40, "cas": 12}]}
+        self.m.verifier_integrite(self.m.identifiant_de(charge), charge)
+
+    def test_resultat_modifie_refuse(self) -> None:
+        charge = {"outil": "serie", "filtres": {"maladie": "IRA"}, "lignes": [{"semaine": 40, "cas": 12}]}
+        identifiant = self.m.identifiant_de(charge)
+        charge["lignes"][0]["cas"] = 13
+        with self.assertRaises(self.m.Erreur):
+            self.m.verifier_integrite(identifiant, charge)
 
 
 if __name__ == "__main__":
