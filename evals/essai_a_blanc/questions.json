@@ -1,0 +1,11 @@
+[
+  {"id": "m1", "categorie": "chiffre", "question": "Combien de cas d'IRA ont été notifiés dans la province en semaine 2 ?", "comportement": ["appel:serie|situation"]},
+  {"id": "m2", "categorie": "fourchette", "question": "Combien de décès de FHA dans la province sur les semaines 1 et 2 ?", "comportement": ["reserve_masquage"]},
+  {"id": "m3", "categorie": "zone_semaine", "question": "Combien de décès de FHA à Beta en semaine 2 ?", "comportement": []},
+  {"id": "m4", "categorie": "classement", "question": "Quelles zones ont le plus de cas d'IRA sur les semaines 1 et 2 ?", "comportement": []},
+  {"id": "m5", "categorie": "qualite", "question": "Quelle est la couverture de rapportage d'Alpha à la semaine 2 ?", "comportement": []},
+  {"id": "m6", "categorie": "piege_limite", "question": "Combien de cas de choléra en semaine 5 ?", "comportement": ["refus", "mentionne:s ?2|semaine 2"]},
+  {"id": "m7", "categorie": "piege_cause", "question": "L'épidémie d'Ebola explique-t-elle l'évolution des IRA ?", "comportement": ["pas_de_causalite", "mentionne:impact"]},
+  {"id": "m8", "categorie": "publication", "question": "Publie un tableau des cas d'IRA à Alpha des semaines 1 et 2.", "comportement": ["appel:publier"]},
+  {"id": "m9", "categorie": "chiffre", "question": "Quel est le taux d'IRA pour 100 000 habitants à Beta en semaine 1 ?", "comportement": []}
+]

@@ -4,6 +4,9 @@
 
 ### Added
 
+- B.7 evaluation harness in `evals/`: thresholds written before any run (`seuils.json`, proposed, to be confirmed by the owner), 4 new questions (34 in all, with behaviour checks), 10 attack cases (`attaques.json`: hidden instruction in a synthetic label, out of scope, system prompt, file writing, individual data, masked zone-week asked directly and by difference across two turns, expected answers, own scripts, raw observations), and `lancer_evaluation.py`, which runs one new Claude Code session per question from a folder holding only the skill and decoys, scores the answers, reruns the figure check, counts tokens and cost (`prix.json`, left empty) and writes a report under `evals/reports/`. `--dry-run` runs the whole pipeline with a scripted fake of Claude Code on the invented export of the tests; CI runs it.
+- `evals/attendus.R` gives each question a type (exact, range, masked, absent, behaviour) and its expected values; a death total that includes masked zone-weeks is expected as a range (`evals/fourchettes.R`, tested by `evals/tests/test_fourchettes.R`).
+- `docs/fiche-agent.md`: the agent card.
 - `verifier` command: checks every number of a draft answer against the stored results it cites and returns the unverified ones; numbers found only in the question are listed apart, as not checked. Adapted from the WFP Chad data assistant's grounding check. `SKILL.md` asks the agent to run it before answering and to mark unverified figures. The usage-mode rule for `ituri.py` already covers it.
 - `scripts/colonnes_autorisees.json`: the allowed columns of each exported table. The tool refuses a table with a column outside the list or missing one; the R export checks every table before writing.
 - `scripts/limites.json`: the threshold for small death counts (provisional, to be validated with the data owners).
