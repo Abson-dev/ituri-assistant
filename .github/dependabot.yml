@@ -1,0 +1,10 @@
+# The tool uses the Python standard library only: only GitHub Actions need updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

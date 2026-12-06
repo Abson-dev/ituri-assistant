@@ -1,0 +1,26 @@
+name: Tests
+
+# No data, no API key and no secret in this workflow. The tool tests need a synthetic export
+# from the R pipeline, which is not available here: they are skipped, and this run checks
+# that the tool compiles and that the test suite loads.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the tool
+        run: python -m py_compile .claude/skills/ituri-surveillance/scripts/ituri.py tests/test_ituri.py
+      - name: Tests
+        run: python -m unittest discover -s tests -v
