@@ -10,6 +10,7 @@
       "Read(./export/**)",
       "Read(./tests/**)",
       "Read(./accord.local.json)",
+      "Bash(python export/purger.py *)",
       "Edit(./**)",
       "Bash(grep *)",
       "Bash(rg *)",

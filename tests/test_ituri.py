@@ -82,6 +82,7 @@ class Outils(unittest.TestCase):
                 "accorde_par": "Test", "date_accord": (auj - dt.timedelta(days=1)).isoformat(),
                 "echeance": (auj + dt.timedelta(days=1)).isoformat(), "personnes_autorisees": ["Test"],
                 "couvre_envoi_a_anthropic_avec_abonnement": True, "reglage_entrainement_desactive": True, "exclusions": "",
+                "reference": "Accord test", "empreinte_document_signe": "a" * 64,
             }
             ecrire = lambda a: chemin.write_text(json.dumps(a), encoding="utf-8")
             ecrire(valide)
@@ -98,6 +99,9 @@ class Outils(unittest.TestCase):
                 {"echeance": (auj - dt.timedelta(days=1)).isoformat()},
                 {"date_accord": (auj + dt.timedelta(days=1)).isoformat()},
                 {"date_accord": "AAAA-MM-JJ"},
+                {"reference": ""},
+                {"empreinte_document_signe": "abc"},
+                {"chemin_document_signe": str(Path(t) / "absent.pdf")},
             ]
             for changement in cas_refuses:
                 ecrire({**valide, **changement})
@@ -294,6 +298,78 @@ class Integrite(unittest.TestCase):
         charge["lignes"][0]["cas"] = 13
         with self.assertRaises(self.m.Erreur):
             self.m.verifier_integrite(identifiant, charge)
+
+
+class Accord(unittest.TestCase):
+    """Runs without an export: the agreement record and the purge of real data."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ituri_outil_accord", OUTIL)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+        spec = importlib.util.spec_from_file_location("ituri_purger", RACINE / "export" / "purger.py")
+        cls.p = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.p)
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.t = Path(self.temp.name)
+        self.copie = self.t / "accord_signe.pdf"
+        self.copie.write_bytes(b"accord signe")
+        import hashlib
+        auj = dt.date.today()
+        self.valide = {
+            "accorde_par": "Direction provinciale de la santé", "reference": "Accord 2027-01",
+            "empreinte_document_signe": hashlib.sha256(b"accord signe").hexdigest(), "chemin_document_signe": str(self.copie),
+            "date_accord": (auj - dt.timedelta(days=1)).isoformat(), "echeance": (auj + dt.timedelta(days=30)).isoformat(),
+            "personnes_autorisees": ["analyste"], "couvre_envoi_a_anthropic_avec_abonnement": True,
+            "reglage_entrainement_desactive": True, "exclusions": "",
+        }
+        self.ancien = os.environ.get("ITURI_ACCORD")
+        os.environ["ITURI_ACCORD"] = str(self.t / "accord.json")
+
+    def tearDown(self) -> None:
+        if self.ancien is None:
+            os.environ.pop("ITURI_ACCORD", None)
+        else:
+            os.environ["ITURI_ACCORD"] = self.ancien
+        self.temp.cleanup()
+
+    def verifier(self, **changement) -> None:
+        (self.t / "accord.json").write_text(json.dumps({**self.valide, **changement}), encoding="utf-8")
+        self.m.verifier_accord()
+
+    def test_accord_complet_accepte(self) -> None:
+        self.verifier()
+
+    def test_reference_et_document_signe_exiges(self) -> None:
+        for changement in ({"reference": " "}, {"empreinte_document_signe": ""}, {"empreinte_document_signe": "0" * 64},
+                           {"chemin_document_signe": str(self.t / "absent.pdf")}):
+            with self.assertRaises(self.m.Erreur, msg=changement):
+                self.verifier(**changement)
+
+    def test_accord_expire_renvoie_a_la_purge(self) -> None:
+        with self.assertRaisesRegex(self.m.Erreur, "purger"):
+            self.verifier(echeance=(dt.date.today() - dt.timedelta(days=1)).isoformat())
+
+    def test_purge_supprime_les_donnees_reelles_et_les_resultats(self) -> None:
+        reelles, resultats = self.t / "data" / "reelles", self.t / "data" / "resultats"
+        reelles.mkdir(parents=True)
+        resultats.mkdir()
+        (reelles / "catalogue.json").write_text(json.dumps({"synthetique": False}), encoding="utf-8")
+        (resultats / "r-000000000000.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(len(self.p.purger(reelles, resultats)), 2)
+        self.assertFalse(reelles.exists() or resultats.exists())
+
+    def test_purge_refuse_un_export_synthetique(self) -> None:
+        synth = self.t / "data" / "synthetic"
+        synth.mkdir(parents=True)
+        (synth / "catalogue.json").write_text(json.dumps({"synthetique": True}), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.p.purger(synth, self.t / "data" / "resultats")
+        self.assertTrue(synth.exists())
 
 
 if __name__ == "__main__":
