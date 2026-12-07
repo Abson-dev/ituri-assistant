@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import unicodedata
 from pathlib import Path
@@ -1063,6 +1064,43 @@ def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
                 "des chiffres. Une fourchette, une ampleur (« une baisse de 3 à 5 % ») ou une phrase ambiguë n'est "
                 "pas contrôlée (changements_non_controles).",
     }
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Reference documents. The index is built by references/build_document_index.py (which needs pypdf); this file only
+# reads it, with sqlite3 and its FTS5 full-text search, from the standard library. The documents are public reports;
+# their text is untrusted data, passed on as quoted text, never as an instruction.
+VERSION_SCHEMA_DOCUMENTS = 1
+TOKENISEUR_DOCUMENTS = "unicode61 remove_diacritics 2"
+
+
+def chemin_index_documents() -> Path:
+    """The search index: ITURI_INDEX_DOCUMENTS, else data/documents/index_documents.sqlite (ignored by Git)."""
+    return Path(os.environ.get("ITURI_INDEX_DOCUMENTS") or RACINE / "data" / "documents" / "index_documents.sqlite")
+
+
+def dossier_documents() -> Path:
+    """The folder of the collection, holding manifest.csv and files/: ITURI_AGENT_DOCS, else references/."""
+    return Path(os.environ.get("ITURI_AGENT_DOCS") or RACINE / "references")
+
+
+def fts5_disponible() -> bool:
+    try:
+        con = sqlite3.connect(":memory:")
+        try:
+            con.execute(f"CREATE VIRTUAL TABLE t USING fts5(x, tokenize='{TOKENISEUR_DOCUMENTS}')")
+        finally:
+            con.close()
+        return True
+    except sqlite3.OperationalError:
+        return False
+
+
+def exiger_fts5() -> None:
+    if not fts5_disponible():
+        raise Erreur("La recherche documentaire demande SQLite avec FTS5, absent de ce Python : installer un Python "
+                     "dont le module sqlite3 inclut FTS5 (c'est le cas des distributions officielles). Les outils des "
+                     "tables restent disponibles.")
 
 
 def analyseur() -> argparse.ArgumentParser:
