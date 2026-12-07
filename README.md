@@ -8,6 +8,12 @@ There are two ways to use it, over the same engine (`.claude/skills/ituri-survei
 
 The design is inspired by [eurostat-assistant](https://github.com/ainergy-hub/eurostat-assistant): the model chooses data through limited tools, and the server validates what is published.
 
+![The home page of the web app on the invented export](docs/screenshots/home.png)
+
+![Weekly curves of three zones on the invented export](docs/screenshots/weekly-curves.png)
+
+*Invented export (zones Alpha to Hotel) and scripted replies, as in every screenshot here: no figure is real. `python docs/make_screenshots.py` takes them again.*
+
 ## Status
 
 | Step | Content | State |
@@ -97,6 +103,10 @@ What the web app adds to the skill:
 - **Help pages**: "Comment ça marche" and "Zones et données" (zones, diseases, weeks, tools, what is masked and why, limits).
 - A caution box on the home page, the history of conversations per account, an opinion (thumbs up or down, optional comment) on each answer, and the number of questions asked today.
 - `python ask.py "question"` asks the same agent from the command line, without accounts; `python ask.py --exemple` prints the fixed example.
+
+![The fixed example written by the server, on the invented export](docs/screenshots/example.png)
+
+![A heatmap by zone and week, with a zone that stops reporting, on the invented export](docs/screenshots/heatmap.png)
 
 ### Accounts
 
