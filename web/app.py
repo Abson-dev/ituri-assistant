@@ -258,7 +258,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "user": u["email"], "rating": body.rating, "comment": body.comment,
                "question": turn.get("question"), "answer": turn.get("text"), "example": bool(turn.get("example")),
                "tool_calls": turn.get("tool_calls"), "verification": turn.get("verification"), "caveats": turn.get("caveats"),
-               "provenance": turn.get("provenance")}
+               "provenance": turn.get("provenance"), "documents": turn.get("documents")}
         with feedback_lock:
             state.mkdir(parents=True, exist_ok=True)
             with open(state / "feedback.jsonl", "a", encoding="utf-8") as f:
@@ -289,7 +289,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
                 a = agent.ask(question, on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, input_tokens=a.input_tokens,
                             output_tokens=a.output_tokens, refused=a.refused, verification=a.verification, provenance=a.provenance,
-                            tool_outputs=a.tool_outputs, caveats=a.caveats)
+                            tool_outputs=a.tool_outputs, caveats=a.caveats, documents=a.documents)
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})

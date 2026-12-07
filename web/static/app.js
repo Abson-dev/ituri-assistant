@@ -124,19 +124,27 @@
     const unit = v.chiffres_unite_non_controlee ? ` Unité non contrôlée pour ${v.chiffres_unite_non_controlee} chiffre(s) trouvé(s) sans unité écrite.` : "";
     const corrected = v.corrige ? " La réponse a été réécrite une fois après que le contrôle a trouvé un sens contredit par les chiffres." : "";
     const mismatch = v.direction_mismatch || [];
-    if (!(v.non_verifies || []).length && !(v.repris_de_la_question_non_verifies || []).length && !mismatch.length) {
-      const found = v.chiffres_controles ? `Les ${v.chiffres_controles} chiffre(s) contrôlé(s) de cette réponse sont trouvés dans les résultats des outils.` : "Aucun chiffre à contrôler dans cette réponse.";
-      return el("p", "grounding ok", found + skipped + unit + corrected);
+    // Figures found only in the passages of the documents: figures of the documents, shown apart, never as checked data.
+    const nDocs = v.chiffres_depuis_documents || 0;
+    const fromDocs = (v.depuis_documents || []).length ? ` Chiffres tirés des documents cités, pas des tables (non vérifiés comme chiffres des données) : ${v.depuis_documents.join(", ")}.` : "";
+    const unattributed = v.documents_sans_attribution || [], mixed = v.documents_et_tables_meme_phrase || [];
+    if (!(v.non_verifies || []).length && !(v.repris_de_la_question_non_verifies || []).length && !mismatch.length && !unattributed.length && !mixed.length) {
+      const found = !v.chiffres_controles ? "Aucun chiffre à contrôler dans cette réponse."
+        : nDocs ? `Les ${v.chiffres_controles - nDocs} chiffre(s) contrôlé(s) des tables sont trouvés dans les résultats des outils.`
+        : `Les ${v.chiffres_controles} chiffre(s) contrôlé(s) de cette réponse sont trouvés dans les résultats des outils.`;
+      return el("p", "grounding ok", found + fromDocs + skipped + unit + corrected);
     }
     const box = el("div", "grounding warn");
     box.title = "L'assistant doit tirer chaque chiffre de ses outils, et énoncer les changements dans le sens de leurs chiffres.";
     const parts = [];
     if ((v.non_verifies || []).length) parts.push(`Non trouvés dans les résultats des outils, à vérifier avant usage : ${v.non_verifies.join(", ")}.`);
     if ((v.repris_de_la_question_non_verifies || []).length) parts.push(`Repris de la question, non vérifiés : ${v.repris_de_la_question_non_verifies.join(", ")}.`);
-    box.append(el("p", "", (parts.join(" ") || `${v.chiffres_controles} chiffre(s) contrôlé(s).`) + skipped + unit + corrected));
-    if (mismatch.length) {
+    box.append(el("p", "", (parts.join(" ") || `${v.chiffres_controles} chiffre(s) contrôlé(s).`) + fromDocs + skipped + unit + corrected));
+    if (mismatch.length || unattributed.length || mixed.length) {
       const ul = el("ul");
       mismatch.forEach((d) => ul.append(el("li", "", `Sens contredit par les chiffres : la réponse dit ${d.sens_ecrit}, mais ils vont de ${d.de} à ${d.a} (« ${d.phrase} »).`)));
+      unattributed.forEach((s) => ul.append(el("li", "", `Chiffre d'un document sans attribution (organisation, année, page) : « ${s} »`)));
+      mixed.forEach((s) => ul.append(el("li", "", `Chiffres d'un document et des tables dans la même phrase, à séparer sans les combiner : « ${s} »`)));
       box.append(ul);
     }
     return box;
@@ -153,6 +161,9 @@
     if (agent.length) parts.push("Assistant : " + agent.join(", "));
     if (p.modele) parts.push(`Modèle : ${p.modele}`);
     if ((p.periodes || []).length) parts.push(p.periodes.join(" ; "));
+    const d = p.index_documents;
+    if (d && d.construit_le) parts.push(`Documents : index du ${String(d.construit_le).slice(0, 10)}, ${d.documents} documents, manifeste ${String(d.empreinte_manifeste || "").slice(0, 12)}`);
+    else if (d && d.etat === "absent") parts.push("Documents : index absent");
     return parts;
   }
   function answerProvenance(entry) {
@@ -171,6 +182,29 @@
     head.append(el("strong", "", "Source. "), el("code", "", s.tool), document.createTextNode(`${args ? ` (${args})` : ""}, ${s.file}, empreinte `),
       el("code", "", s.sha256), document.createTextNode(`, ${pub.result_id}. ${provenanceParts(s.provenance || {}).join(" · ")}.`));
     box.append(head);
+    return box;
+  }
+
+  // The reference documents the answer cites (ituri_agent/tools.py cited_documents): title, organisation, year, pages and
+  // a link to the source. Only http(s) links; the PDFs themselves are not served by this app.
+  function documentsCited(entry) {
+    const list = entry.documents || [];
+    if (!list.length) return null;
+    const box = el("div", "documents");
+    box.append(el("p", "documents-title", "Documents cités"));
+    const ul = el("ul");
+    list.forEach((d) => {
+      const li = el("li");
+      if (/^https?:\/\//.test(d.url || "")) {
+        const a = el("a", "", d.titre || d.id);
+        a.href = d.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        li.append(a);
+      } else li.append(el("span", "", d.titre || d.id));
+      const pages = (d.pages || []).length ? `, p. ${d.pages.join(", ")}` : "";
+      li.append(document.createTextNode(` · ${[d.organisation, d.annee].filter(Boolean).join(", ")}${pages} [${d.id}]`));
+      ul.append(li);
+    });
+    box.append(ul);
     return box;
   }
 
@@ -193,7 +227,7 @@
     const b = el("button", "trace", "Télécharger la trace (JSON)");
     b.type = "button";
     b.onclick = () => download(`Ituri_trace_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.json`,
-      JSON.stringify({ question: entry.question, answer: entry.text, verification: entry.verification, caveats: entry.caveats || [], provenance: entry.provenance,
+      JSON.stringify({ question: entry.question, answer: entry.text, verification: entry.verification, caveats: entry.caveats || [], provenance: entry.provenance, documents: entry.documents || [],
         tool_calls: entry.tool_calls, tool_outputs: entry.tool_outputs, published: entry.published }, null, 2), "application/json");
     return b;
   }
@@ -261,6 +295,8 @@
         if (tp) r.append(tp);
         a.append(r);
       }
+      const docs = documentsCited(entry);
+      if (docs) a.append(docs);
       const k = cautions(entry);
       if (k) a.append(k);
       const g = verification(entry);
@@ -451,7 +487,8 @@
     [`Décès : une semaine avec 1 à ${(mask.threshold || 5) - 1} décès dans une zone de santé est donnée sans sa valeur (moins de ${mask.threshold || 5}), pour protéger les personnes. Un total qui inclut de telles valeurs (province, période, classement) est donné en fourchette, jamais en valeur exacte. Règle provisoire (version ${mask.rule_version || "?"}), à valider avec les propriétaires des données. Les cas ne sont pas masqués.`,
       "Colonnes : l'outil ne lit une table que si ses colonnes sont exactement celles de la liste autorisée ; aucune colonne ne peut identifier une personne.",
       "Conflits : seuls les totaux de cas en conflit sont transmis ; tout autre texte du champ d'origine est retiré.",
-      "Données réelles : utilisées seulement avec un accord écrit valide sur ce poste, qui autorise le fournisseur du modèle."].forEach((t) => ul.append(el("li", "", t)));
+      "Données réelles : utilisées seulement avec un accord écrit valide sur ce poste, qui autorise le fournisseur du modèle.",
+      "Documents de référence : des guides et rapports publics (OMS, OCHA, MSF...) donnent le contexte, les définitions et les seuils. Leurs chiffres sont attribués à leur source, jamais mêlés aux chiffres des tables, et ne complètent jamais une valeur masquée. Les documents restent sur ce poste et ne sont pas redistribués."].forEach((t) => ul.append(el("li", "", t)));
     body.append(ul);
     body.append(el("h3", "", "Les outils de l'assistant"));
     const tl = el("ul");

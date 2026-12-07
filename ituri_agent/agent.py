@@ -63,11 +63,14 @@ class Answer:
     caveats: list[str] = field(default_factory=list)
     # The engine's figure check of the final answer (verifier), plus "corrige" when the model rewrote it once.
     verification: dict = field(default_factory=dict)
-    # What produced the answer: data mode, export, assistant version and commit, model, weeks of the results.
+    # What produced the answer: data mode, export, assistant version and commit, model, weeks of the results, version
+    # of the document index.
     provenance: dict = field(default_factory=dict)
     tool_outputs: list[str] = field(default_factory=list)
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    # The reference documents the answer cites (tools.cited_documents): title, organisation, year, pages, link.
+    documents: list[dict] = field(default_factory=list)
 
 
 def tool_specs() -> list[dict]:
@@ -91,18 +94,19 @@ def run_tool(call: llm.ToolCall) -> tuple[str, bool]:
 
 VERIFICATION_KEYS = ("chiffres_controles", "chiffres_non_controles", "non_verifies", "repris_de_la_question_non_verifies", "tous_verifies",
                      "chiffres_unite_non_controlee", "direction_mismatch", "sens_coherent", "changements_controles", "changements_non_controles",
-                     "bilan")
+                     "depuis_documents", "chiffres_depuis_documents", "documents_sans_attribution", "documents_et_tables_meme_phrase", "bilan")
 
 
 def verify(text: str, question: str) -> dict:
-    """The engine's figure check of an answer, against the stored results of this question only (the question, the
-    earlier turns and the instructions are not sources)."""
-    ids = list(tools.RESULTS)
+    """The engine's figure check of an answer, against the stored results and document searches of this question only
+    (the question, the earlier turns and the instructions are not sources). A figure found only in a document passage
+    is listed apart (depuis_documents), not as a verified figure of the tables."""
+    ids, searches = list(tools.RESULTS), list(tools.DOCUMENTS)
     if ids:
-        out = moteur.verifier(tools.donnees(), Namespace(ids=ids, texte=text, question=question))
+        out = moteur.verifier(tools.donnees(), Namespace(ids=ids + searches, texte=text, question=question))
     else:
-        out = moteur.verifier_chiffres(text, [], question)
-    return {"ids": ids, **{k: out[k] for k in VERIFICATION_KEYS}, "corrige": False}
+        out = moteur.verifier_chiffres(text, [], question, [r for _, r in moteur.charger_recherches(searches)])
+    return {"ids": ids, "recherches": searches, **{k: out[k] for k in VERIFICATION_KEYS}, "corrige": False}
 
 
 def provenance(model: str, provider: str) -> dict:
@@ -114,6 +118,7 @@ def provenance(model: str, provider: str) -> dict:
         p["assistant"] = {"commit": moteur.commit_assistant()}
     p["assistant"] = {**p.get("assistant", {}), "version": __version__}
     p["periodes"] = list(dict.fromkeys(x for r in tools.RESULTS.values() for x in moteur.periode_du_resultat(r.get("filters") or {})))
+    p["index_documents"] = tools.index_version()
     return p
 
 
@@ -180,7 +185,8 @@ class IturiAgent:
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(aucun texte)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS)
         return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
-                      provenance(self.provider.model, self.provider.name), list(tools.OUTPUTS), usage.cache_read_tokens, usage.cache_creation_tokens)
+                      provenance(self.provider.model, self.provider.name), list(tools.OUTPUTS), usage.cache_read_tokens, usage.cache_creation_tokens,
+                      tools.cited_documents(text))
 
     def _correct(self, messages, last, text, checked, question, specs, add) -> tuple[str, dict]:
         """Ask the model once to rewrite an answer whose stated change contradicts its figures. The rewrite is kept only

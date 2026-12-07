@@ -730,7 +730,17 @@ def periode_du_resultat(filtres: dict[str, Any]) -> list[str]:
 # count noun (ranks, numbers of zones or weeks), and years (4 digits without separator, 1990 to 2035, not followed by %
 # or a count noun). Dates, week labels (S43), result identifiers and fingerprints are removed before reading.
 DATE_TEXTE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?\b")
-IDENTIFIANTS = re.compile(r"\br-[0-9a-f]{12}\b|\b[0-9a-f]{12,64}\b")
+IDENTIFIANTS = re.compile(r"\b[rd]-[0-9a-f]{12}\b|\b[0-9a-f]{12,64}\b")
+# Page references of a citation ("p. 45", "pp. 12-14", "page 3") are not figures: blanked, at the same length, before
+# the numbers are read.
+PAGES = re.compile(r"(?<![\w.])(?:pp?\.|pages?)\s?\d+(?:\s?(?:[-\u2013]|à|a)\s?\d+)?(?!\d)", re.IGNORECASE)
+# What marks a sentence as attributing a figure to a document: "selon", "d'après", "according to", a page reference or
+# a document identifier in brackets ([ITU067]).
+ATTRIBUTION = re.compile(r"\b(?:selon|d['\u2019]apres|according to|cite|source)\b|(?<![\w.])(?:pp?\.|pages?)\s?\d|\[[a-z]{2,}\d+\]")
+
+
+def sans_pages(texte: str) -> str:
+    return PAGES.sub(lambda m: " " * len(m.group(0)), texte)
 # French thousands separators: a space, no-break or narrow no-break space before a group of exactly 3 digits.
 ESPACES = "[ \u00a0\u202f]"
 NOMS_DE_COMPTE = (r"d[ée]c[èe]s|deaths?|cas|cases?|m[ée]nages?|households?|personnes?|people|enfants?|children|"
@@ -842,7 +852,7 @@ def non_controle(m: re.Match) -> bool:
 
 
 def nombres_du_texte(texte: str) -> list[Nombre]:
-    texte = IDENTIFIANTS.sub(" ", DATE_TEXTE.sub(" ", texte or ""))
+    texte = sans_pages(IDENTIFIANTS.sub(" ", DATE_TEXTE.sub(" ", texte or "")))
     return [Nombre(m) for m in NOMBRE_TEXTE.finditer(texte)]
 
 
@@ -926,7 +936,8 @@ AVANT_DEPART = re.compile(r"(?:(?P<mot>[^\W\d_]+)\s+)?\b(?P<de>de|from)\s+$", re
 ENTRE_DEPART_ET_ARRIVEE = re.compile(r"^(?:\s+\S+){0,5}?\s+(?:à|to)\s+$", re.IGNORECASE)
 FLECHE = re.compile(r"^\s*(?:→|->|=>|⟶)\s*$")
 SUITE = re.compile(r"^\s*,?\s*(?:(?:puis|then|et|and)\s+)?(?:à|to|→|->|=>|⟶)\s*$", re.IGNORECASE)
-FIN_DE_PHRASE = re.compile(r"(?<=[.!?;])\s+|\n+")
+# A page reference ("p. 45", "pp. 12-14") does not end a sentence.
+FIN_DE_PHRASE = re.compile(r"(?<=[.!?;])(?<![\s(\[]p\.)(?<![\s(\[]pp\.)\s+|\n+")
 
 
 def phrases_du_texte(texte: str) -> list[str]:
@@ -999,15 +1010,28 @@ def verifier_sens(phrase: str, nombres: list[Nombre], trouves: set[int],
                          "sens_des_chiffres": chiffres}
 
 
-def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str = "") -> dict[str, Any]:
+def textes_des_recherches(recherches: list[dict[str, Any]]) -> list[str]:
+    """The texts of the passages (and titles) of stored document searches: the only document text a figure may come from."""
+    return [str(p.get(c) or "") for r in recherches for p in r.get("passages", []) for c in ("texte_cite", "titre")]
+
+
+def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str = "",
+                      recherches: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """recherches: stored document searches. A figure found in the results of the tables is verified; a figure found
+    only in their passages is a figure of a document (depuis_documents): reported apart, never counted as a verified
+    figure of the tables. A sentence that holds such a figure without attribution, or with a figure of the tables, is
+    listed."""
     sources, dans_question = Valeurs(charges, CONSTANTES), Valeurs([question])
+    documents = Valeurs(textes_des_recherches(recherches or []))
     fourchettes = fourchettes_stockees(charges)
     controles, non_controles, sans_unite, non_verifies, de_la_question = 0, 0, 0, [], []
+    depuis_documents, n_documents, sans_attribution, melanges = [], 0, [], []
     sens = {"coherent": 0, "non_controle": 0, "contredit": 0}
     contradictions = []
     for phrase in phrases_du_texte(texte):
-        nombres = [Nombre(m) for m in NOMBRE_TEXTE.finditer(phrase)]
+        nombres = [Nombre(m) for m in NOMBRE_TEXTE.finditer(sans_pages(phrase))]
         trouves: set[int] = set()
+        de_document = False
         for n in nombres:
             if not n.controle:
                 non_controles += 1
@@ -1019,9 +1043,21 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
                 if n.genres_admis() is None or genre == "autre":
                     sans_unite += 1
                 continue
+            if recherches and documents.contient(n):
+                de_document = True
+                n_documents += 1
+                if n.ecrit not in depuis_documents:
+                    depuis_documents.append(n.ecrit)
+                continue
             liste = de_la_question if dans_question.contient(n) else non_verifies
             if n.ecrit not in liste:
                 liste.append(n.ecrit)
+        if de_document:
+            court_phrase = " ".join(phrase.split())
+            if not ATTRIBUTION.search(normaliser(phrase)):
+                sans_attribution.append(court_phrase)
+            if trouves:
+                melanges.append(court_phrase)
         etat, detail = verifier_sens(phrase, nombres, trouves, fourchettes)
         if etat != "aucun":
             sens[etat] += 1
@@ -1030,8 +1066,18 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
     sans_controle = f"{non_controles} chiffre(s) non contrôlé(s) (entiers de 0 à 12 sans unité, années)"
     if non_verifies:
         bilan = f"{len(non_verifies)} chiffre(s) non trouvé(s) sur {controles} contrôlé(s) ; {sans_controle}."
+    elif n_documents:
+        bilan = (f"Les {controles - n_documents} chiffre(s) contrôlé(s) des tables sont trouvés dans les résultats, et "
+                 f"{n_documents} chiffre(s) seulement dans des passages de documents (chiffres des documents, à "
+                 f"attribuer, non vérifiés comme chiffres des tables) ; {sans_controle}.")
     else:
         bilan = f"Les {controles} chiffre(s) contrôlé(s) sont trouvés dans les résultats ; {sans_controle}."
+    if sans_attribution:
+        bilan += (f" Chiffre de document sans attribution dans {len(sans_attribution)} phrase(s) "
+                  "(documents_sans_attribution) : ajouter « selon <organisation> <année>, <titre court>, p. N ».")
+    if melanges:
+        bilan += (f" Chiffres d'un document et des tables dans {len(melanges)} même(s) phrase(s) "
+                  "(documents_et_tables_meme_phrase) : les séparer, sans les combiner.")
     if contradictions:
         bilan += (f" Sens contredit par les chiffres dans {len(contradictions)} phrase(s) (direction_mismatch) : corriger "
                   "la phrase ou retirer l'affirmation.")
@@ -1042,17 +1088,24 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
             "chiffres_unite_non_controlee": sans_unite,
             "direction_mismatch": contradictions, "sens_coherent": not contradictions,
             "changements_controles": sens["coherent"] + sens["contredit"],
-            "changements_non_controles": sens["non_controle"], "bilan": bilan}
+            "changements_non_controles": sens["non_controle"], "depuis_documents": depuis_documents,
+            "chiffres_depuis_documents": n_documents, "documents_sans_attribution": sans_attribution,
+            "documents_et_tables_meme_phrase": melanges, "bilan": bilan}
 
 
 def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     """Checks the figures of a draft answer against the stored results it cites. Writes nothing."""
     if not a.texte.strip():
         raise Erreur("Le texte à vérifier est vide : passer la réponse complète avec --texte.")
-    resultats = charger_resultats(d, a.ids)
+    resultats = charger_resultats(d, [i for i in a.ids if not i.startswith("d-")])
+    recherches = charger_recherches([i for i in a.ids if i.startswith("d-")])
+    provenance = d.provenance
+    if recherches:
+        provenance = {**provenance, "index_documents": recherches[-1][1].get("index_documents")}
     return {
-        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source, "provenance": d.provenance,
-        **verifier_chiffres(a.texte, [r for _, r in resultats], a.question or ""),
+        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "recherches": [i for i, _ in recherches],
+        "source": d.source, "provenance": provenance,
+        **verifier_chiffres(a.texte, [r for _, r in resultats], a.question or "", [r for _, r in recherches]),
         "note": "Chiffre trouvé ne veut pas dire chiffre juste : il peut l'être par hasard ou être mal placé. "
                 "Un pourcentage n'est comparé qu'aux fractions, un nombre suivi de décès, cas, ménages, personnes, "
                 "enfants ou femmes qu'aux effectifs ; un chiffre sans unité écrite est compté dans "
@@ -1062,7 +1115,10 @@ def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
                 "chiffres trouvés d'une même phrase (« passé de X à Y », « from X to Y », « X → Y ») avec un mot de "
                 "hausse ou de baisse est contrôlé ; direction_mismatch liste les phrases où ce mot contredit l'ordre "
                 "des chiffres. Une fourchette, une ampleur (« une baisse de 3 à 5 % ») ou une phrase ambiguë n'est "
-                "pas contrôlée (changements_non_controles).",
+                "pas contrôlée (changements_non_controles). Documents : un chiffre trouvé seulement dans les passages "
+                "des recherches de documents (d-...) est listé dans depuis_documents, à part : c'est un chiffre du "
+                "document, à attribuer, pas un chiffre vérifié des tables ; les références de page (p. 45) ne sont pas "
+                "lues comme des chiffres.",
     }
 
 
@@ -1124,7 +1180,7 @@ MOTS_VIDES = set(
     "a au aux avec ce ces cet cette d dans de des du elle en est et il ils l la le les leur leurs mais ne ou par pas "
     "pour qu que quel quelle quelles quels qui sa se selon ses son sont sur un une y comment combien quoi quand dit "
     "disent donne donnent documents document an and are as at be by do does for from how in is it of on or that the "
-    "these this those to what when which who why with according say says".split())
+    "these this those to what when which why with according say says".split())
 
 
 def sans_accent(texte: str) -> str:
@@ -1371,7 +1427,7 @@ def analyseur() -> argparse.ArgumentParser:
     c.set_defaults(fonction=publier)
 
     c = sous.add_parser("verifier", help="Vérifie les chiffres d'un brouillon de réponse contre des résultats enregistrés")
-    c.add_argument("--ids", nargs="+", required=True)
+    c.add_argument("--ids", nargs="+", required=True, help="Les resultat_id (r-...) et les recherche_id (d-...) utilisés")
     c.add_argument("--texte", required=True, help="La réponse complète, telle qu'elle sera donnée")
     c.add_argument("--question", help="La question posée : ses chiffres sont signalés à part, jamais comptés comme vérifiés")
     c.set_defaults(fonction=verifier)

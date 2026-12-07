@@ -283,6 +283,55 @@ def publish_result(result_id: str, chart: str = "table", x: str = "", y: str = "
     return f"Publié {rid} ({publication['row_count']} lignes). Le lecteur voit le tableau, le graphique et ses avertissements sous ta réponse : n'en recopie pas les lignes."
 
 
+# Words of an organisation's name too general to identify it in an answer.
+GENERIC_ORG_WORDS = {"bureau", "office", "regional", "region", "organisation", "organization", "world", "health", "sante", "mondiale",
+                     "pays", "department", "ministere", "republique", "democratique", "congo", "national", "international", "for", "and",
+                     "the", "des", "pour", "afrique", "africa", "public", "publique"}
+PAGE_CITEE = re.compile(r"(?<![\w.])(?:pp?\.|pages?)\s?(\d+)(?:\s?(?:[-\u2013]|à)\s?(\d+))?", re.IGNORECASE)
+
+
+def cited_documents(text: str) -> list[dict]:
+    """The documents of this question's searches that the answer cites: by their identifier ([ITU067]), or by their
+    organisation, year and a page of one of their returned passages ("selon l'OMS AFRO 2019, ..., p. 45"). Each with its
+    title, organisation, year, the cited pages among those returned, and its link: what the reader needs to find the
+    source."""
+    words = set(moteur.mots_de(text or ""))
+    pages: set[int] = set()
+    for m in PAGE_CITEE.finditer(text or ""):
+        first, last = int(m.group(1)), int(m.group(2) or m.group(1))
+        pages |= set(range(first, min(last, first + 50) + 1))
+    cited: dict[str, dict] = {}
+    for search in DOCUMENTS.values():
+        for p in search.get("passages", []):
+            by_id = re.search(rf"(?<![\w-]){re.escape(p['doc_id'])}(?![\w-])", text or "") is not None
+            org_words = {w for w in moteur.mots_de(p.get("organisation") or "") if len(w) >= 3 and w not in GENERIC_ORG_WORDS}
+            on_page = (p["page"] in pages and p.get("annee") is not None and str(p["annee"]) in words
+                       and bool(org_words & words))
+            if not (by_id or on_page):
+                continue
+            d = cited.setdefault(p["doc_id"], {"id": p["doc_id"], "titre": p["titre"], "organisation": p["organisation"], "annee": p["annee"],
+                                               "pages": [], "url": p["url"] if str(p.get("url") or "").startswith(("https://", "http://")) else "",
+                                               "licence": p.get("licence") or ""})
+            if p["page"] in pages and p["page"] not in d["pages"]:
+                d["pages"].append(p["page"])
+    for d in cited.values():
+        d["pages"].sort()
+    return list(cited.values())
+
+
+def index_version() -> dict:
+    """Version of the document index for the provenance: from this question's searches, else read from the index."""
+    for search in reversed(list(DOCUMENTS.values())):
+        if search.get("index_documents"):
+            return search["index_documents"]
+    try:
+        con, meta = moteur.ouvrir_index()
+        con.close()
+        return moteur.version_index(meta)
+    except moteur.Erreur:
+        return {"etat": "absent"}
+
+
 def build_info() -> dict | None:
     """What the web app says about the data. None when no export exists; a refusal comes back with its reason."""
     if not export_present():

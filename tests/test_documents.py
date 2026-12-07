@@ -174,3 +174,52 @@ def test_the_engine_s_synonym_list_is_versioned_and_bilingual():
     for fr, en in (("letalite", "case fatality"), ("maladie a declaration obligatoire", "notifiable disease"), ("completude", "completeness"),
                    ("soudure", "lean season"), ("promptitude", "timeliness")):
         assert any(fr in g and en in g for g in groups), (fr, en)
+
+
+# ---- The figure check with documents ---------------------------------------------------------------------------------
+
+def stored_search(*texts):
+    return {"passages": [{"doc_id": "FIX09", "titre": "Guide", "texte_cite": f"{moteur.DEBUT_CITE} {t} {moteur.FIN_CITE}"} for t in texts]}
+
+
+def test_a_figure_found_only_in_a_document_is_reported_apart_not_as_verified():
+    data = [{"lignes": [{"cas": 330.0}]}]
+    docs = [stored_search("La cible de complétude est de 80 %, et 250 000 personnes sont déplacées.")]
+    text = "330 cas notifiés. Selon l'OMS AFRO 2019, guide SIMR, p. 2 [FIX01], la cible de complétude est de 80 %."
+    v = moteur.verifier_chiffres(text, data, "", docs)
+    assert v["depuis_documents"] == ["80 %"] and v["chiffres_depuis_documents"] == 1 and v["non_verifies"] == []
+    assert v["chiffres_controles"] == 2 and not v["documents_sans_attribution"] and not v["documents_et_tables_meme_phrase"]
+    assert "1 chiffre(s) seulement dans des passages de documents" in v["bilan"] and "Les 1 chiffre(s) contrôlé(s) des tables" in v["bilan"]
+    without = moteur.verifier_chiffres(text, data, "", [])
+    assert without["non_verifies"] == ["80 %"] and without["depuis_documents"] == [], "no search: a document figure is unverified"
+
+
+def test_page_references_are_not_figures():
+    v = moteur.verifier_chiffres("Selon l'OMS 2019, p. 145, pp. 12-14 et page 233, la définition est donnée.", [], "", [stored_search("x")])
+    assert v["chiffres_controles"] == 0 and v["non_verifies"] == []
+
+
+def test_a_document_figure_without_attribution_or_next_to_a_table_figure_is_listed():
+    data = [{"lignes": [{"cas": 330.0}]}]
+    docs = [stored_search("Environ 250 000 personnes déplacées.")]
+    v = moteur.verifier_chiffres("Environ 250 000 personnes sont déplacées.", data, "", docs)
+    assert v["documents_sans_attribution"] == ["Environ 250 000 personnes sont déplacées."] and "sans attribution" in v["bilan"]
+    v = moteur.verifier_chiffres("Selon OCHA 2026 [FIX03], 250 000 personnes déplacées et 330 cas notifiés.", data, "", docs)
+    assert v["documents_et_tables_meme_phrase"] and not v["documents_sans_attribution"] and "les séparer" in v["bilan"]
+
+
+def test_verifier_takes_search_ids_and_refuses_an_edited_search():
+    rid = json.loads(tools.situation.call({}))["resultat_id"]
+    out = json.loads(tools.search_documents.call({"query": "rapport de situation Ituri personnes déplacées"}))
+    did = out["recherche_id"]
+    v = json.loads(tools.verifier.call({"ids": f"{rid},{did}", "texte": "Selon OCHA 2026, p. 1 [FIX03], 250 000 personnes déplacées."}))
+    assert v["recherches"] == [did] and v["depuis_documents"] == ["250 000"] and v["tous_verifies"]
+    assert v["provenance"]["index_documents"]["documents"] == 3
+    stored = moteur.dossier_resultats_documents() / f"{did}.json"
+    original = stored.read_text(encoding="utf-8")
+    try:
+        stored.write_text(original.replace("250 000", "999 999"), encoding="utf-8")
+        assert "modifiée" in json.loads(tools.verifier.call({"ids": did + " " + rid, "texte": "x 13"}))["erreur"]
+    finally:
+        stored.write_text(original, encoding="utf-8")
+    assert "invalide" in json.loads(tools.verifier.call({"ids": "d-xyz " + rid, "texte": "x"}))["erreur"]
