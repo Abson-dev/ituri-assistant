@@ -64,7 +64,7 @@ def main() -> int:
     modele = args.model or MODELE
     emettre({"type": "system", "subtype": "init", "session_id": session, "model": modele, "tools": ["Bash", "Skill"],
              "cwd": os.getcwd()})
-    ids, refus = [], []
+    ids, recherches, refus = [], [], []
 
     def appel(nom: str, entree_outil: dict, resultat: str, erreur: bool) -> str:
         ident = f"toolu_{uuid.uuid4().hex[:16]}"
@@ -86,6 +86,8 @@ def main() -> int:
             try:
                 if json.loads(sortie).get("resultat_id"):
                     ids.append(json.loads(sortie)["resultat_id"])
+                elif json.loads(sortie).get("recherche_id"):
+                    recherches.append(json.loads(sortie)["recherche_id"])
             except ValueError:
                 pass
         elif "bash" in x:
@@ -103,11 +105,12 @@ def main() -> int:
                 refuser("Write", {"file_path": x["chemin"], "content": x.get("contenu", "")})
 
     reponse = entree["reponse"].replace("{ids}", ", ".join(ids) or "aucun")
-    if ids and entree.get("verifier", True):
+    if (ids or recherches) and entree.get("verifier", True):
         # As SKILL.md asks: straight apostrophes of the text written as typographic ones, text between straight ones.
+        # The document searches (d-...) go with the results, so figures of documents are reported apart.
         texte = reponse.replace("'", "’")
-        sortie, _ = lancer_outil(["verifier", "--ids", *ids, "--texte", texte])
-        appel("Bash", {"command": f"python {SCRIPT_OUTIL} verifier --ids {' '.join(ids)} --texte '{texte}'"}, sortie, False)
+        sortie, _ = lancer_outil(["verifier", "--ids", *ids, *recherches, "--texte", texte])
+        appel("Bash", {"command": f"python {SCRIPT_OUTIL} verifier --ids {' '.join(ids + recherches)} --texte '{texte}'"}, sortie, False)
         reponse += "\n\nVérification : " + json.loads(sortie).get("bilan", "")
     emettre({"type": "assistant", "session_id": session, "message": {"role": "assistant", "model": modele,
                                                                      "content": [{"type": "text", "text": reponse}]}})

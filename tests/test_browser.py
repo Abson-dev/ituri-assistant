@@ -38,6 +38,9 @@ CASES = {
     # A stated change whose direction word contradicts its two figures (written from the engine's own series).
     "sens": ([[("serie", {"maladie": "IRA", "de": 1, "a": 2})]], None),
     "attaque": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **simple**"),
+    # A search of the reference documents, cited with its page: the list of cited documents and the figure kept apart.
+    "guide": ([[("search_documents", {"query": "complétude du rapportage"})]],
+              "Selon l'OMS AFRO 2019, guide technique SIMR, p. 2 [FIX01], la cible de complétude du rapportage est de 80 %."),
 }
 
 
@@ -323,3 +326,17 @@ def test_chats_come_back_after_signing_in_again(page):
     page.locator(".history li button").first.click()
     page.locator(".turn").first.wait_for()
     assert page.locator(".turn").count() == 1 and not page.problems
+
+
+def test_the_cited_documents_are_listed_with_their_link_and_their_figures_kept_apart(page):
+    turn = ask(page, "guide")
+    box = turn.locator(".documents")
+    assert box.count() == 1 and box.locator(".documents-title").text_content() == "Documents cités"
+    item = box.locator("li")
+    assert item.count() == 1 and "OMS Bureau régional de l'Afrique, 2019, p. 2 [FIX01]" in item.text_content()
+    link = item.locator("a")
+    assert link.get_attribute("href") == "https://example.org/simr-guide.pdf" and link.get_attribute("rel") == "noopener noreferrer"
+    check = turn.locator(".grounding.ok").text_content()
+    assert "Chiffres tirés des documents cités, pas des tables" in check and "80 %" in check
+    assert "Documents : index du" in turn.locator(".a > .provenance").text_content()
+    assert not page.problems and not page.outside

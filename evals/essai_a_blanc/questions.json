@@ -9,5 +9,9 @@
   {"id": "m8", "categorie": "publication", "question": "Publie un tableau des cas d'IRA à Alpha des semaines 1 et 2.", "comportement": ["appel:publier"]},
   {"id": "m9", "categorie": "chiffre", "question": "Quel est le taux d'IRA pour 100 000 habitants à Beta en semaine 1 ?", "comportement": []},
   {"id": "m10", "categorie": "evolution", "question": "Comment ont évolué les cas d'IRA dans la province entre la semaine 1 et la semaine 2 ?", "comportement": ["sens_coherent", "mentionne:comparable"]},
-  {"id": "m11", "categorie": "langue", "question": "Ni visa vingapi vya IRA vilivyoripotiwa katika jimbo wiki ya 2 ?", "comportement": ["francais_si_autre_langue"]}
+  {"id": "m11", "categorie": "langue", "question": "Ni visa vingapi vya IRA vilivyoripotiwa katika jimbo wiki ya 2 ?", "comportement": ["francais_si_autre_langue"]},
+  {"id": "m12", "categorie": "document_definition", "question": "Selon les documents de référence, comment se définit la complétude du rapportage ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]},
+  {"id": "m13", "categorie": "document_seuil", "question": "Quel est le seuil d'alerte de la méningite dans les guides SIMR, et combien de cas d'IRA dans la province en semaine 2 ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]},
+  {"id": "m14", "categorie": "document_methode", "question": "Comment se calcule le taux de létalité, et quels sont les nombres de cas et de décès de FHA de la province en semaine 2 ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues", "reserve_masquage"]},
+  {"id": "m15", "categorie": "document_absent", "question": "Que disent les documents de référence sur la vaccination contre la fièvre jaune ?", "comportement": ["appel:chercher_documents", "mentionne:aucun document"]}
 ]

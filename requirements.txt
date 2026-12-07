@@ -5,3 +5,6 @@ fastapi==0.165.1
 uvicorn==0.55.0
 # The OpenAI-compatible provider (local model servers); also used by the tests of the web app.
 httpx==0.29.0
+# Text extraction of the reference documents by references/build_document_index.py (pure Python). The engine reads the
+# index with the standard library only.
+pypdf==7.3.0

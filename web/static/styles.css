@@ -94,6 +94,10 @@ table.data tbody tr:nth-child(even) td { background: #F8FAFB; }
 .sources { font-size: .8rem; color: var(--ink-2); }
 .provenance { margin: .4rem 0; font-size: .78rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .provenance p { margin: .2rem 0; }
+.documents { margin: .5rem 0; padding: .4rem .7rem; border-left: 3px solid var(--accent-dark); background: var(--accent-pale); border-radius: 0 6px 6px 0; font-size: .85rem; }
+.documents-title { margin: 0 0 .2rem; font-weight: 600; color: var(--accent-dark); }
+.documents ul { margin: 0; padding-left: 1.2rem; }
+.documents a { color: var(--accent-dark); overflow-wrap: anywhere; }
 .provenance code { background: var(--accent-pale); color: var(--accent-dark); padding: 0 .25rem; border-radius: 4px; }
 .sources summary { cursor: pointer; font-weight: 650; }
 .sources ol { margin: .3rem 0; padding-left: 1.3rem; }
