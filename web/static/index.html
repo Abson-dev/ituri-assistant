@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assistant de surveillance de l'Ituri</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/vendor/vega/vega.min.js"></script>
+  <script src="/static/vendor/vega/vega-interpreter.js"></script>
+  <script src="/static/vendor/vega/vega-lite.min.js"></script>
+  <script src="/static/vendor/vega/vega-embed.min.js"></script>
+</head>
+<body>
+  <form id="lock" class="lock" hidden>
+    <img class="lock-logo" src="/static/logo.svg" alt="" width="56" height="56">
+    <h1>Assistant de surveillance de l'Ituri</h1>
+    <p>Cas et décès notifiés par zone de santé et par semaine. Accès réservé : les comptes sont créés par l'administrateur.</p>
+    <label for="email">Adresse</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Mot de passe</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Se connecter</button>
+    <p id="lock-error" class="error" role="alert"></p>
+    <p class="lock-note">Pas de compte, ou mot de passe oublié ? Demandez à l'administrateur.</p>
+  </form>
+
+  <form id="change" class="lock" hidden>
+    <img class="lock-logo" src="/static/logo.svg" alt="" width="56" height="56">
+    <h1>Choisissez votre mot de passe</h1>
+    <p id="change-why">Votre mot de passe est temporaire : choisissez le vôtre pour continuer.</p>
+    <label for="pw-current">Mot de passe actuel</label>
+    <input id="pw-current" type="password" autocomplete="current-password" required>
+    <label for="pw-new">Nouveau mot de passe</label>
+    <input id="pw-new" type="password" autocomplete="new-password" required>
+    <label for="pw-again">Nouveau mot de passe, encore</label>
+    <input id="pw-again" type="password" autocomplete="new-password" required>
+    <p id="pw-rule" class="lock-note"></p>
+    <button type="submit">Enregistrer le mot de passe</button>
+    <button id="change-cancel" type="button" class="link" hidden>Annuler</button>
+    <p id="change-error" class="error" role="alert"></p>
+  </form>
+
+  <div id="app" class="app" hidden>
+    <aside class="side">
+      <div class="brand">
+        <img class="logo" src="/static/logo.svg" alt="" width="32" height="32">
+        <div class="brand-words"><span class="brand-title">Ituri</span><span class="brand-sub">Assistant de surveillance</span></div>
+      </div>
+      <button id="new-chat" class="new-chat" type="button">Nouvelle conversation <span aria-hidden="true">+</span></button>
+      <div class="counter"><div><strong>Appels d'outils</strong><span id="tool-note">Aucun dans cette conversation</span></div><b id="tool-count">0</b></div>
+      <h2 class="side-title">Historique</h2>
+      <ul id="history" class="history"></ul>
+      <nav class="side-nav" aria-label="À propos de l'assistant">
+        <button type="button" data-open="example">Voir un exemple</button>
+        <button type="button" data-open="how">Comment ça marche</button>
+        <button type="button" data-open="zones">Zones et données</button>
+      </nav>
+      <p id="usage" class="usage"></p>
+      <div class="account">
+        <span id="who" class="who"></span>
+        <button id="change-open" type="button">Changer le mot de passe</button>
+        <button id="sign-out" type="button">Se déconnecter</button>
+      </div>
+      <p class="side-foot">Chiffres agrégés par zone de santé et par semaine, sans dossier de patient. Les cas notifiés ne sont pas l'incidence réelle ; les petits nombres de décès sont masqués. Une IA peut se tromper : vérifiez les sources sous chaque réponse.</p>
+    </aside>
+
+    <main class="main">
+      <div id="banner" class="banner" role="status" hidden></div>
+      <section id="welcome" class="welcome">
+        <p id="kicker" class="kicker">Surveillance épidémiologique, province de l'Ituri</p>
+        <h1>Que montrent les données de surveillance ?</h1>
+        <p class="lead">Une réponse sourcée, un graphique et le tableau qui l'appuie. En français ou en anglais.</p>
+        <p class="caution">Les chiffres sont des cas et des décès notifiés par la surveillance, pas l'incidence réelle : ils dépendent des consultations et de la complétude du rapportage. Une semaine avec moins de <span data-fill="masking_threshold">5</span> décès dans une zone de santé est masquée, et un total qui en inclut est donné en fourchette. Les tables décrivent des évolutions ; elles n'en expliquent pas les causes. Vérifiez les sources sous chaque réponse.</p>
+        <p class="welcome-links">
+          <button type="button" class="link" data-open="example">Voir un exemple (sans clé d'API)</button>
+          <button type="button" class="link" data-open="how">Comment ça marche</button>
+          <button type="button" class="link" data-open="zones">Zones et données</button>
+        </p>
+        <div id="examples" class="examples"></div>
+      </section>
+      <section id="info" class="info" hidden>
+        <button id="info-back" type="button" class="link back">← Retour à la conversation</button>
+        <div id="info-body"></div>
+      </section>
+      <section id="thread" class="thread" aria-live="polite"></section>
+      <form id="ask" class="ask">
+        <label for="question" class="sr-only">Votre question</label>
+        <textarea id="question" rows="2" maxlength="2000" placeholder="Posez une question sur une maladie, une zone de santé, une semaine…"></textarea>
+        <button id="send" type="submit">Envoyer</button>
+      </form>
+    </main>
+  </div>
+  <template id="how-it-works">
+    <h2>Comment ça marche</h2>
+    <p>L'assistant répond à partir des <strong>tables exportées du pipeline de surveillance</strong> de la province (cas et décès notifiés par maladie, zone de santé et semaine, rapportage, ruptures de confirmation du paludisme, alertes, journal de nettoyage). Il ne voit aucun dossier de patient. Les indicateurs qui dépendent de règles sont calculés par le pipeline, pas par l'assistant, pour que ses chiffres concordent avec le tableau de bord et les rapports.</p>
+    <ol class="how-steps">
+      <li><strong>Vous posez une question</strong>, en français ou en anglais.</li>
+      <li><strong>Le modèle choisit des outils</strong> : des fonctions en lecture seule sur l'export (catalogue, situation d'une semaine, série, classement des zones, qualité des données). Ce sont les commandes de l'outil de la compétence Claude Code, le même code.</li>
+      <li><strong>Le modèle écrit la réponse</strong> à partir de ce que les outils ont rendu, sous des consignes qui lui interdisent d'inventer un chiffre ou une cause.</li>
+      <li><strong>Le serveur vérifie chaque chiffre</strong> de la réponse dans les résultats des outils de la question, et le sens des changements énoncés (« passé de X à Y » avec hausse ou baisse) : en vert si tout est trouvé, en orange avec la liste de ce qui ne l'est pas. Les entiers de 0 à 12 sans unité et les années ne sont pas contrôlés. Si un sens contredit les chiffres, le modèle doit réécrire sa réponse une fois.</li>
+      <li><strong>Le serveur liste les avertissements</strong> de chaque résultat sous la réponse (décès masqués, totaux partiels, ruptures de confirmation...), quoi qu'ait écrit le modèle.</li>
+      <li><strong>Vous voyez le tableau et le graphique</strong> qui appuient la réponse, vérifiés par le serveur (aucun graphique ne montre des décès masqués comme des valeurs exactes), leurs sources, leur provenance, et une trace à télécharger.</li>
+    </ol>
+    <h3>Lire les chiffres avec prudence</h3>
+    <ul>
+      <li>Ce sont des notifications de surveillance, pas une enquête : pas d'intervalle de confiance, et pas l'incidence réelle.</li>
+      <li>Les totaux provinciaux dépendent des zones qui ont rapporté : ne les comparez pas bruts d'une semaine à l'autre. Les évolutions portent sur les zones comparables.</li>
+      <li>Le rapport confirmés / suspects du paludisme n'est pas la positivité : le nombre de patients testés n'est pas dans les tables.</li>
+      <li>Les cas confirmés d'Ebola ne sont pas dans ces tables. Le code FHA (fièvres hémorragiques aiguës notifiées) n'est pas la même chose.</li>
+      <li>Une semaine avec moins de <span data-fill="masking_threshold">5</span> décès dans une zone est masquée, et un total qui en inclut est donné en fourchette. Règle provisoire, à valider avec les propriétaires des données.</li>
+      <li>Les tables décrivent ; elles n'expliquent pas. L'analyse d'impact n'est pas disponible ici.</li>
+      <li>Une IA peut se tromper. Vérifiez les chiffres signalés comme non trouvés, et les sources.</li>
+    </ul>
+    <h3>Limites et confidentialité</h3>
+    <p>Chaque question utilise au plus <span data-fill="max_tool_rounds">12</span> tours d'outils et <span data-fill="seconds_per_question">180</span> secondes. Chaque compte peut poser <span data-fill="questions_per_day_per_user">50</span> questions par jour, et tous les comptes ensemble <span data-fill="questions_per_day">300</span>. Les agrégats par zone et par semaine que lisent les outils sont envoyés au fournisseur du modèle (l'API d'Anthropic par défaut) pour répondre. Les données réelles ne sont utilisées qu'avec un accord écrit valide qui autorise ce fournisseur.</p>
+    <p>Votre compte est personnel : l'administrateur le crée, et les connexions, les échecs et les changements de mot de passe sont journalisés. Vos conversations et vos avis sur les réponses sont gardés avec votre compte sur l'ordinateur qui fait tourner l'application, visibles par vous seul, et pas dans votre navigateur. Déconnectez-vous sur un ordinateur partagé.</p>
+    <p class="muted">L'évaluation B.7 (evals/) porte sur la compétence Claude Code. L'application web utilise les mêmes outils et les mêmes règles de réponse, mais n'est pas encore évaluée avec le modèle réel.</p>
+  </template>
+  <script src="/static/chart.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
