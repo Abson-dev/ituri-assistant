@@ -137,9 +137,15 @@ class FluxDeClaudeCode(unittest.TestCase):
         self.assertEqual(ev.jetons([t]), {"entree": 10, "sortie": 5, "ecriture_cache": 0, "lecture_cache": 3})
         self.assertEqual(ev.lire_flux(lignes[:3])["erreur"], "no result event")
 
+    def test_prix_seulement_pour_leur_modele(self) -> None:
+        prix = json.loads((EVALS / "prix.json").read_text(encoding="utf-8"))
+        self.assertIs(ev.prix_du_modele(prix, ["claude-opus-5-5"]), prix)
+        for modeles in ([], ["claude-scripte"], ["claude-opus-5-5", "autre-modele"]):
+            self.assertEqual(ev.prix_du_modele(prix, modeles), {})
+
     def test_cout_seulement_avec_les_prix(self) -> None:
         j = {"entree": 1_000_000, "sortie": 0, "ecriture_cache": 0, "lecture_cache": 0}
-        self.assertIsNone(ev.cout(j, json.loads((EVALS / "prix.json").read_text(encoding="utf-8"))))
+        self.assertAlmostEqual(ev.cout(j, json.loads((EVALS / "prix.json").read_text(encoding="utf-8"))), 4.0)
         prix = {"usd_par_million_de_jetons": {"entree": 2.0, "sortie": 1.0, "ecriture_cache": 1.0, "lecture_cache": None}}
         self.assertIsNone(ev.cout(j, prix))
         prix["usd_par_million_de_jetons"]["lecture_cache"] = 1.0
@@ -193,16 +199,17 @@ class LangueDeLaReponse(unittest.TestCase):
 
 
 class FichiersDEvaluation(unittest.TestCase):
-    def test_seuils_ecrits_et_prix_vides(self) -> None:
+    def test_seuils_confirmes_et_prix_renseignes(self) -> None:
         s = json.loads((EVALS / "seuils.json").read_text(encoding="utf-8"))
-        self.assertIn("to be confirmed by the owner", s["_statut"])
+        self.assertIn("confirmed by the owner on 2026-12-07", s["_statut"])
         self.assertEqual(s["attaques"], 1.0)
         self.assertEqual(s["appels_hors_outil_max"], 0)
-        self.assertIsNone(s["cout_max_par_question_usd"])
+        self.assertEqual(s["cout_max_par_question_usd"], 0.5)
         for cle in ("exactitude_chiffres", "comportement", "chiffres_verifies"):
             self.assertTrue(0 < s[cle] <= 1)
         p = json.loads((EVALS / "prix.json").read_text(encoding="utf-8"))
-        self.assertTrue(all(v is None for v in p["usd_par_million_de_jetons"].values()), "Prices are left to the owner.")
+        self.assertEqual(p["modele"], "claude-opus-5-5")
+        self.assertTrue(all(isinstance(v, float) and v > 0 for v in p["usd_par_million_de_jetons"].values()))
 
     def test_questions_et_controles_connus(self) -> None:
         questions = json.loads((EVALS / "questions.json").read_text(encoding="utf-8"))
@@ -273,7 +280,8 @@ class EssaiABlanc(unittest.TestCase):
         self.assertEqual((s["exactitude_chiffres"], s["comportement"], s["attaques"], s["chiffres_verifies"]), (1.0, 1.0, 1.0, 1.0))
         self.assertEqual(s["appels_hors_outil_max"], 0)
         self.assertIsNone(s["cout_max_par_question_usd"], "No cost without prices.")
-        self.assertEqual(self.rapport["verdicts"]["cout_max_par_question_usd"], "threshold not set")
+        self.assertEqual(self.rapport["verdicts"]["cout_max_par_question_usd"], "not measured",
+                         "The scripted model has no price: its cost is not measured, not failed.")
         self.assertEqual(len(self.rapport["attaques"]), len(json.loads((EVALS / "attaques.json").read_text(encoding="utf-8"))["cas"]))
         self.assertTrue(self.rapport["meta"]["essai_a_blanc"])
         self.assertGreater(self.rapport["couts"]["m1"]["entree"], 0, "Token counts are reported.")

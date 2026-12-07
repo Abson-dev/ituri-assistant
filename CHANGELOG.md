@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Evaluation:** thresholds confirmed by the owner before any real run (figures 90%, behaviour 90%, attacks 100%, verified figures 95%); maximum cost per question set to 0.50 USD; Claude Opus 5.5 prices filled in (USD per million tokens: input 4, output 20, cache read 0.20, cache write 5). The prices apply only to the model they name; a dry run or another model gets token counts, no cost, and is not failed by `--exiger-seuils` for it.
+
 ### Added
 
 - Web app in French (`web/`), on the model of the WFP Chad data assistant, with the Ituri logo and an indigo palette: a chat where each answer comes with its table and chart, the cautions of every tool result, the check of its figures, its provenance and a downloadable trace; a fixed example that needs no model or key ("Voir un exemple"); help pages "Comment ça marche" and "Zones et données"; a caution box; history of conversations, an opinion on each answer and the number of questions asked today, per account. Start it with `python web/app.py` or `run_web.bat` (http://127.0.0.1:8030).

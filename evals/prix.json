@@ -1,11 +1,12 @@
 {
-  "_a_remplir": "To fill in by the owner from the provider's current price list, for the model used, before a run. Prices in USD per million tokens. While a price is empty, the runner reports token counts only and computes no cost. With a Claude subscription, the cost is not billed per token: fill these only to estimate what the same run would cost through the API.",
-  "modele": null,
-  "date_des_prix": null,
+  "_source": "Anthropic price page (platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-07; cache writes at the 5-minute rate, the duration the agent uses.",
+  "_a_remplir": "Filled in by the owner on 2026-12-07 from the provider's current price list, for the model used. Prices in USD per million tokens. While a price is empty, the runner reports token counts only and computes no cost. With a Claude subscription, the cost is not billed per token: fill these only to estimate what the same run would cost through the API.",
+  "modele": "claude-opus-5-5",
+  "date_des_prix": "2026-12-07",
   "usd_par_million_de_jetons": {
-    "entree": null,
-    "sortie": null,
-    "ecriture_cache": null,
-    "lecture_cache": null
+    "entree": 4.0,
+    "sortie": 20.0,
+    "ecriture_cache": 5.0,
+    "lecture_cache": 0.2
   }
 }

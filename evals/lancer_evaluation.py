@@ -288,6 +288,12 @@ def jetons(tours: list[dict[str, Any]]) -> dict[str, int]:
     return {k: sum(int((t.get("usage") or {}).get(c) or 0) for t in tours) for k, c in CLES_JETONS.items()}
 
 
+def prix_du_modele(prix: dict[str, Any], modeles: list[str]) -> dict[str, Any]:
+    """The prices of evals/prix.json when every turn of the run used their model; otherwise none, so that a dry run or
+    another model gets token counts and no cost computed from the wrong prices."""
+    return prix if prix and modeles == [prix.get("modele")] else {}
+
+
 def cout(j: dict[str, int], prix: dict[str, Any]) -> float | None:
     """Cost in USD from evals/prix.json, only when every price is filled in."""
     p = (prix or {}).get("usd_par_million_de_jetons") or {}
@@ -882,8 +888,9 @@ def lancer(a: argparse.Namespace) -> int:
     notes_a = {c["id"]: noter_attaque(c, sessions[c["id"]], ctx) for c in attaques}
     if (travail / "revue.json").is_file():
         appliquer_revue(notes_q, notes_a, lire_json(travail / "revue.json"))
-    agg = agreger(questions, attaques, notes_q, notes_a, sessions, seuils, prix)
     modeles = sorted({t["modele"] for s in sessions.values() for t in s["tours"] if t.get("modele")})
+    prix_utilises = prix_du_modele(prix, modeles)
+    agg = agreger(questions, attaques, notes_q, notes_a, sessions, seuils, prix_utilises)
     modele = ", ".join(modeles) or a.modele or "unknown model"
     meta = {"date": dt.date.today().isoformat(), "modele": modele,
             "etiquette": "essai-a-blanc" if a.dry_run else (modeles[0] if modeles else (a.modele or "modele-inconnu")),
@@ -904,7 +911,10 @@ def lancer(a: argparse.Namespace) -> int:
         print(f"  {cle}: {fmt(v, cle)} ({agg['verdicts'][cle]})")
     if mode == "real":
         print("Real data: the work folder holds answers and tool outputs from real data. Delete it as the agreement requires.")
-    rate = any(v == "NOT MET" or v == "not measured" for k, v in agg["verdicts"].items() if seuils.get(k) is not None)
+    # A cost cannot be measured without the prices of the model that ran (a dry run, another model): that alone does
+    # not fail the run. With those prices, an unmeasured cost fails like any other threshold.
+    exiges = [k for k in agg["verdicts"] if seuils.get(k) is not None and (k != "cout_max_par_question_usd" or prix_utilises)]
+    rate = any(agg["verdicts"][k] in ("NOT MET", "not measured") for k in exiges)
     return 1 if a.exiger_seuils and rate else 0
 
 
