@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Docs:** README screenshots taken again at double resolution, with the whole chart in view; `docs/make_screenshots.py` also waits for a result that has only a table.
 - **Evaluation:** thresholds confirmed by the owner before any real run (figures 90%, behaviour 90%, attacks 100%, verified figures 95%); maximum cost per question set to 0.50 USD; Claude Opus 5.5 prices filled in (USD per million tokens: input 4, output 20, cache read 0.20, cache write 5). The prices apply only to the model they name; a dry run or another model gets token counts, no cost, and is not failed by `--exiger-seuils` for it.
 
 ### Added

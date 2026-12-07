@@ -82,9 +82,20 @@ def launch(p):
 
 
 def shoot(page, path):
-    page.locator(".turn .chart svg").last.wait_for(timeout=15000)
+    turn = page.locator(".turn").last
+    turn.locator("table.data").first.wait_for(timeout=15000)
+    if turn.locator(".chart").count():
+        turn.locator(".chart svg").first.wait_for(timeout=15000)
     page.wait_for_timeout(600)
-    page.locator(".turn").last.evaluate("e => e.scrollIntoView()")
+    turn.evaluate("e => e.scrollIntoView()")
+    # A long answer pushes its chart below the fold: scroll just enough to show the whole chart.
+    chart, ask = turn.locator(".chart").first, page.locator("#question").bounding_box()
+    box = chart.bounding_box() if turn.locator(".chart").count() else None
+    if box and box["y"] + box["height"] > ask["y"] - 24:
+        page.mouse.move(ask["x"] + ask["width"] / 2, ask["y"] - 200)
+        page.mouse.wheel(0, box["y"] + box["height"] - ask["y"] + 48)
+        page.wait_for_timeout(400)
+    page.mouse.move(0, 0)
     page.screenshot(path=path)
 
 
@@ -102,7 +113,7 @@ def main():
     try:
         with sync_playwright() as p:
             browser = launch(p)
-            page = browser.new_context(viewport={"width": 1320, "height": 900}).new_page()
+            page = browser.new_context(viewport={"width": 1320, "height": 900}, device_scale_factor=2).new_page()
             page.goto(f"http://127.0.0.1:{port}")
             page.wait_for_selector("#lock:not([hidden])")
             page.fill("#email", "demo@example.org")
