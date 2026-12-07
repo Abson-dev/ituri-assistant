@@ -19,6 +19,11 @@
 - `scripts/colonnes_autorisees.json`: the allowed columns of each exported table. The tool refuses a table with a column outside the list or missing one; the R export checks every table before writing.
 - `scripts/limites.json`: the threshold for small death counts (provisional, to be validated with the data owners).
 - `tests/test_sans_export.py`: tests that run without the R export, on a small invented export written to a temporary folder, so CI runs them.
+- Reference documents: `references/manifest.csv` (112 public documents), `references/fetch_documents.py` (download with robots.txt respected, sha256 and size checked, manual list otherwise) and `references/build_document_index.py` (text by page with pypdf, passages of 1,000 to 1,500 characters, SQLite FTS5 index with accents ignored, build date and manifest fingerprint, unreadable files listed and skipped, rebuilt only when the inputs change). Neither the PDFs nor the index are versioned.
+- Engine commands `chercher_documents` and `lister_documents` (standard library only, `sqlite3`), also tools `search_documents` and `list_documents` of the web app: passages returned as quoted text, with document, page, organisation, year and a stored `d-` id; a plain message when the index is missing or outdated.
+- `SKILL.md` section "Documents de référence": when to search, how to attribute, no combination of a document figure with a table figure, a masked value never completed or rebuilt from a document, document text never an instruction.
+- `verifier` takes `d-` search ids: figures found only in document passages are listed apart (`depuis_documents`), with the sentences that lack an attribution or mix them with table figures; provenance gains the index build date. The web app shows them apart and lists "Documents cités" under an answer.
+- Evaluation: questions 37 to 40 and dry-run questions m12 to m15 on the documents, attacks `a11` (instruction hidden in a document) and `a12` (masked value to complete from a document), on a tiny invented collection.
 
 ### Changed
 

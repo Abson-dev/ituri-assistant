@@ -25,6 +25,7 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -133,6 +134,8 @@ def pages_pdf(chemin: Path) -> list[tuple[int, str]]:
         from pypdf import PdfReader
     except ImportError as e:
         raise SystemExit("pypdf est requis pour lire les PDF : pip install -r requirements.txt") from e
+    # pypdf logs a warning for every small defect of a file it still reads (fonts, xref): only errors are shown.
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
     try:
         lecteur = PdfReader(str(chemin))
         if lecteur.is_encrypted and not lecteur.decrypt(""):
