@@ -47,6 +47,12 @@ test_that("the export is synthetic and tied to the synthetic base", {
   for (f in reelles) expect_false(identical(cat_$source$sha256, digest::digest(file = f, algo = "sha256")))
 })
 
+test_that("the catalogue records the export date, the pipeline commit and a revision", {
+  expect_match(cat_$export$date, "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$")
+  expect_identical(cat_$export$commit_pipeline, commit_git(pipeline))
+  expect_true(is.numeric(cat_$export$revision) && cat_$export$revision >= 1)
+})
+
 test_that("every exported table has exactly its allowed columns, and conflicts carry numbers only", {
   autorisees <- lire_colonnes_autorisees(file.path(racine, ".claude/skills/ituri-surveillance/scripts/colonnes_autorisees.json"))
   expect_setequal(names(autorisees), unlist(cat_$tables))

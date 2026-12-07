@@ -8,7 +8,9 @@ Zone-week deaths below the threshold of limites.json are masked here, and every 
 ranking, overview) is summed from that masked table, as a range when it includes masked values.
 
 The figure check (verifier) compares a number written without a sign by absolute value, so it does not check that
-words such as hausse or baisse agree with the sign of the stored value.
+words such as hausse or baisse agree with the sign of the stored value. It checks the direction of an explicit change
+between two figures of one sentence ("passé de X à Y", "from X to Y", "X → Y" with hausse, baisse, rose, fell...),
+conservatively: see verifier_sens.
 """
 
 from __future__ import annotations
@@ -84,6 +86,44 @@ def verifier_accord() -> None:
         raise Erreur(f"{refus} (personnes_autorisees vide).")
     if str(a.get("exclusions", "")).strip():
         raise Erreur(f"{refus} (exclusions pas encore prises en charge).")
+
+
+INCONNU = "unknown"
+HACHE_GIT = re.compile(r"[0-9a-f]{40}")
+
+
+def commit_git(racine: Path) -> str:
+    """The commit checked out in racine, read from its .git files (no git command, no subprocess). Handles a git
+    worktree (.git file) and packed refs. "unknown" when it cannot be read, for example in a copy without .git."""
+    try:
+        git = racine / ".git"
+        if git.is_file():
+            git = racine / git.read_text(encoding="utf-8").split("gitdir:", 1)[1].strip()
+        tete = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if HACHE_GIT.fullmatch(tete):
+            return tete
+        if not tete.startswith("ref:"):
+            return INCONNU
+        ref = tete[4:].strip()
+        commun = git / (git / "commondir").read_text(encoding="utf-8").strip() if (git / "commondir").is_file() else git
+        for base in (git, commun):
+            if (base / ref).is_file():
+                valeur = (base / ref).read_text(encoding="utf-8").strip()
+                return valeur if HACHE_GIT.fullmatch(valeur) else INCONNU
+        if (commun / "packed-refs").is_file():
+            for ligne in (commun / "packed-refs").read_text(encoding="utf-8").splitlines():
+                hache, _, nom = ligne.partition(" ")
+                if nom.strip() == ref and HACHE_GIT.fullmatch(hache):
+                    return hache
+    except (OSError, IndexError, UnicodeDecodeError):
+        pass
+    return INCONNU
+
+
+def commit_assistant() -> str:
+    """The assistant's commit. ITURI_COMMIT_ASSISTANT gives it when the skill runs from a copy (evaluation sessions)."""
+    donne = " ".join(os.environ.get("ITURI_COMMIT_ASSISTANT", "").split())[:80]
+    return donne or commit_git(RACINE)
 
 
 def lire_limites(chemin: Path = CHEMIN_LIMITES) -> dict[str, int]:
@@ -245,6 +285,25 @@ class Donnees:
     def source(self) -> dict[str, Any]:
         s = self.catalogue["source"]
         return {"fichier": s["fichier"], "sha256": s["sha256"], "synthetique": self.catalogue["synthetique"]}
+
+    @property
+    def provenance(self) -> dict[str, Any]:
+        """Where a result comes from: data mode, export (date, revision, pipeline commit, weeks covered) and assistant
+        commit. Names, dates and versions only, never a value of the tables."""
+        export = self.catalogue.get("export")
+        if isinstance(export, dict):
+            infos_export = {"date": str(export.get("date", INCONNU)), "revision": export.get("revision", INCONNU),
+                            "commit_pipeline": str(export.get("commit_pipeline", INCONNU))}
+        else:
+            infos_export = {"date": INCONNU, "revision": INCONNU, "commit_pipeline": INCONNU,
+                            "note": "Export antérieur à la provenance : relancer export/exporter.R."}
+        fin = self.origine + dt.timedelta(days=7 * self.semaine_max - 1)
+        return {
+            "donnees": "synthetiques" if self.catalogue["synthetique"] is True else "reelles",
+            "export": {**infos_export, "semaines": f"S1 à S{self.semaine_max}",
+                       "du": self.origine.isoformat(), "au": fin.isoformat()},
+            "assistant": {"commit": commit_assistant()},
+        }
 
     def date(self, semaine: int) -> str:
         return (self.origine + dt.timedelta(days=7 * (semaine - 1))).isoformat()
@@ -516,7 +575,7 @@ def catalogue(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         zones = [z for z in zones if cible in normaliser(z["nom"])]
         maladies = [m for m in maladies if cible in normaliser(m["nom"]) or cible in normaliser(m["code"])]
     return {
-        "ok": True, "outil": "catalogue", "source": d.source,
+        "ok": True, "outil": "catalogue", "source": d.source, "provenance": d.provenance,
         "semaines": {"de": 1, "a": d.semaine_max},
         "semaine_declaration_ebola": d.catalogue["semaine_declaration"],
         "seuils_alerte": d.catalogue["seuils_alerte"],
@@ -528,7 +587,8 @@ def reponse(d: Donnees, outil: str, filtres: dict[str, Any], lignes: list[dict[s
             avertissements: list[str], resume: dict[str, Any] | None = None) -> dict[str, Any]:
     if len(lignes) > MAX_LIGNES:
         raise Erreur(f"Résultat trop large ({len(lignes)} lignes, limite {MAX_LIGNES}) : réduire la période ou le nombre de zones.")
-    charge = {"outil": outil, "filtres": filtres, "source": d.source, "regle_masquage": regle_masquage(d.seuil_deces),
+    charge = {"outil": outil, "filtres": filtres, "source": d.source, "provenance": d.provenance,
+              "regle_masquage": regle_masquage(d.seuil_deces),
               "avertissements": avertissements, "resume": resume, "lignes": lignes}
     # Same request on the same base gives the same identifier.
     identifiant = identifiant_de(charge)
@@ -589,7 +649,8 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     sortie.mkdir(parents=True, exist_ok=True)
     fichiers = []
     bandeau = "DONNÉES SYNTHÉTIQUES : aucune valeur n'est réelle." if d.source["synthetique"] else "DONNÉES RÉELLES : à vérifier par une personne, ne pas diffuser sans validation."
-    md = [f"# {titre}", "", f"**{bandeau}**", ""]
+    provenance = d.provenance
+    md = [f"# {titre}", "", f"**{bandeau}**", "", "Provenance :", ""] + lignes_provenance(provenance) + [""]
     for identifiant, r in resultats:
         csv_nom = f"{base}-{identifiant}.csv"
         if r["lignes"]:
@@ -601,7 +662,11 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
             fichiers.append(str(sortie / csv_nom))
         md += [f"## Résultat {identifiant}", "", f"- Outil : {r['outil']}",
                f"- Filtres : `{json.dumps(r['filtres'], ensure_ascii=False)}`",
-               f"- Source : {r['source']['fichier']} (empreinte {r['source']['sha256'][:12]})", ""]
+               f"- Source : {r['source']['fichier']} (empreinte {r['source']['sha256'][:12]})"]
+        md += [f"- {x}" for x in periode_du_resultat(r["filtres"])]
+        if r.get("provenance", provenance) != provenance:
+            md += ["- Provenance au moment du résultat :"] + [f"  {x}" for x in lignes_provenance(r.get("provenance") or {})]
+        md += [""]
         if r["avertissements"]:
             md += ["À lire avec ces réserves :", ""] + [f"- {x}" for x in r["avertissements"]] + [""]
         if r["lignes"]:
@@ -609,7 +674,34 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     md_chemin = sortie / f"{base}.md"
     md_chemin.write_text("\n".join(md), encoding="utf-8")
     fichiers.insert(0, str(md_chemin))
-    return {"ok": True, "outil": "publier", "fichiers": fichiers, "source": d.source}
+    return {"ok": True, "outil": "publier", "fichiers": fichiers, "source": d.source, "provenance": provenance}
+
+
+def court(valeur: Any) -> str:
+    """A commit or fingerprint shortened to 12 characters (what the figure check ignores); other values as they are."""
+    texte = str(valeur)
+    return texte[:12] if re.fullmatch(r"[0-9a-f]{40,64}", texte) else texte
+
+
+def lignes_provenance(p: dict[str, Any]) -> list[str]:
+    """Provenance for a publication: names, dates and versions only."""
+    if not p:
+        return ["- Provenance non enregistrée avec ce résultat."]
+    e, a = p.get("export", {}), p.get("assistant", {})
+    lignes = [f"- Données : {p.get('donnees', INCONNU)}",
+              f"- Export : {e.get('date', INCONNU)}, révision {e.get('revision', INCONNU)}, commit du pipeline "
+              f"{court(e.get('commit_pipeline', INCONNU))}, semaines {e.get('semaines', INCONNU)} "
+              f"(du {e.get('du', INCONNU)} au {e.get('au', INCONNU)})",
+              f"- Assistant : commit {court(a.get('commit', INCONNU))}"]
+    return lignes + ([f"- Note : {e['note']}"] if e.get("note") else [])
+
+
+def periode_du_resultat(filtres: dict[str, Any]) -> list[str]:
+    if "de" in filtres and "a" in filtres:
+        return [f"Période : S{filtres['de']} à S{filtres['a']}"]
+    if "semaine" in filtres:
+        return [f"Semaine : S{filtres['semaine']}"]
+    return []
 
 
 # Check of the figures of an answer, adapted from the grounding check of the WFP Chad data assistant
@@ -624,9 +716,12 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
 #   "En 2022 312 décès" holds 2022 and 312.
 # - "12,000" or "4.000" is read as thousands first. Its decimal reading counts only if a source holds that number with
 #   the same number of decimals. A source text is read the same way, so "17,255" never gives 17 and 255.
-# - Unit: a percentage is compared only with stored fractions (5,8 % with 0.058); a number followed by a count noun
-#   (décès, cas, ménages, personnes, enfants, femmes and their English forms) only with stored counts (cases, deaths,
-#   their totals and ranges). Any other number is compared with every stored number, at the precision written.
+# - Unit: a percentage (%, pour cent, percent) is compared only with stored fractions (5,8 % with 0.058); a number
+#   followed by a count noun (décès, cas, ménages, personnes, enfants, femmes and their English forms) only with stored
+#   counts (cases, deaths, their totals and ranges); a number in points (points, pts, pp) with anything but a count,
+#   as written or divided by 100. Any other number is compared with every stored number, at the precision written. A
+#   found number whose unit is not written, or found only through a stored number of unknown kind, is counted in
+#   chiffres_unite_non_controlee.
 # - Sign: a number written with a leading minus must match a negative stored value. A number written without a sign
 #   may match by absolute value, since "une baisse de 3,2 points" is a normal way to write -3,2. Words such as hausse
 #   or baisse are not checked against the sign.
@@ -644,7 +739,8 @@ NOMBRE_TEXTE = re.compile(
     rf"(?P<int>\d{{1,3}}(?:,\d{{3}})+(?!\d|,\d)|\d{{1,3}}(?:{ESPACES}\d{{3}})+(?!\d)|\d+)"
     r"(?:(?P<sep>[.,])(?P<dec>\d+))?"
     r"(?:\s?(?P<echelle>milliards?|billions?|millions?|bn|mn|M|k)(?![^\W\d_]))?"
-    r"(?:\s*(?P<pct>%))?"
+    r"(?:\s*(?P<pct>%|(?i:pour\s?cent|per\s?cent)(?![^\W\d_])))?"
+    r"(?P<pts>\s*(?i:points?|pts?|pp)(?![^\W\d_]))?"
     rf"(?P<nom>\s+(?i:{NOMS_DE_COMPTE})(?![^\W\d_]))?"
 )
 ECHELLES = {"milliard": 1e9, "milliards": 1e9, "billion": 1e9, "billions": 1e9, "bn": 1e9,
@@ -681,12 +777,20 @@ class Nombre:
     """A number written in a text: what is written, the values it can mean, its unit and whether it is checked."""
 
     def __init__(self, m: re.Match) -> None:
-        nom = m["nom"] or ""
-        self.ecrit = m.group(0)[: len(m.group(0)) - len(nom)].strip()
+        suffixe = (m["pts"] or "") + (m["nom"] or "")
+        self.ecrit = m.group(0)[: len(m.group(0)) - len(suffixe)].strip()
+        self.debut, self.fin = m.start(), m.end()
         self.pourcentage = bool(m["pct"])
-        self.compte = bool(nom)
+        self.points = bool(m["pts"]) and not self.pourcentage
+        self.compte = bool(m["nom"])
+        self.echelle = m["echelle"] or ""
         self.genre = "fraction" if self.pourcentage else "compte" if self.compte else "autre"
         self.candidats = candidats(m)
+        if self.points:
+            # "3,2 points" may be written for a stored 3.2 or, for a share, 0.032.
+            self.candidats += [(v / 100, tol / 100, None) for v, tol, _ in self.candidats]
+        # The value as written with its scale but without the %: two figures of one change are compared on it.
+        self.ordre = self.candidats[0][0] * (100 if self.pourcentage else 1)
         self.decimales = len(m["dec"]) if m["dec"] and not (m["echelle"] or m["pct"]) else 0
         self.controle = not non_controle(m)
 
@@ -695,6 +799,8 @@ class Nombre:
             return {"fraction"}
         if self.compte:
             return {"compte"}
+        if self.points:
+            return {"fraction", "taux", "autre"}
         return None
 
 
@@ -726,7 +832,7 @@ def candidats(m: re.Match) -> list[tuple[float, float, int | None]]:
 
 def non_controle(m: re.Match) -> bool:
     """Small whole numbers without unit, and years, are not checked (see the rules above)."""
-    if m["pct"] or m["nom"] or m["echelle"] or m["dec"] or not m["int"].isdigit():
+    if m["pct"] or m["pts"] or m["nom"] or m["echelle"] or m["dec"] or not m["int"].isdigit():
         return False
     valeur = int(m["int"])
     if valeur <= 12:
@@ -762,41 +868,180 @@ class Valeurs:
                         self.entrees.append((v, n.genre, req if req is not None else n.decimales, req is not None))
 
     def contient(self, n: Nombre) -> bool:
+        return self.genre_trouve(n) is not None
+
+    def genre_trouve(self, n: Nombre) -> str | None:
+        """The kind of the stored number that holds n, preferring a known kind; None if no stored number holds it."""
         genres = n.genres_admis()
+        trouves = set()
         for v, tol, req in n.candidats:
             for s, genre, dec, ambigu in self.entrees:
                 if genres is not None and genre not in genres:
                     continue
                 if (req is not None or ambigu) and dec != req:
                     continue
-                if v < 0:
-                    if s < 0 and abs(v - s) <= tol + 1e-9:
-                        return True
-                elif abs(v - abs(s)) <= tol + 1e-9:
-                    return True
-        return False
+                if (s < 0 and abs(v - s) <= tol + 1e-9) if v < 0 else abs(v - abs(s)) <= tol + 1e-9:
+                    trouves.add(genre)
+        connus = sorted(trouves - {"autre"})
+        return connus[0] if connus else "autre" if trouves else None
+
+
+def fourchettes_stockees(objets: list[Any]) -> list[tuple[float, float]]:
+    """The (low, high) pairs of the stored ranges: a key ending in _min next to the same key ending in _max."""
+    paires, pile = [], list(objets)
+    while pile:
+        x = pile.pop()
+        if isinstance(x, dict):
+            for cle, bas in x.items():
+                haut = x.get(cle[:-4] + "_max") if cle.endswith("_min") else None
+                if isinstance(bas, (int, float)) and isinstance(haut, (int, float)):
+                    paires.append((float(bas), float(haut)))
+            pile.extend(x.values())
+        elif isinstance(x, list):
+            pile.extend(x)
+    return paires
+
+
+# Direction of a change. A sentence is checked only when all of these hold; otherwise it is left as not checked, since a
+# false alarm costs more than a missed one:
+# - it states one explicit change between two checked figures: "de X à Y" or "passé de X à Y" (up to 5 words may sit
+#   between X and à, as in "de 300 cas en semaine 1 à 330"), "from X to Y", or "X → Y";
+# - its direction words are of one kind only, rise (hausse, augmenté, progressé, rise, rose, increased, grew, up...) or
+#   fall (baisse, diminué, reculé, chute, fall, fell, decreased, dropped, down, declined...), with no negation;
+# - it is not a range: no entre, between, fourchette, range or masqué, and the two figures are not the low and high of a
+#   stored range (a death total that includes masked values);
+# - "de" does not come right after a direction word: "une baisse de 3 à 5 %" gives the size of the change;
+# - no third figure is chained to the change ("de X à Y puis à Z", "X → Y → Z");
+# - both figures are found in the results, written with the same scale (million, k) or none.
+# Then a direction word that contradicts the order of X and Y, or two equal figures, is a direction_mismatch.
+# Relative claims ("une baisse de 3 points", "up by 10 %") are not checked.
+HAUSSE = re.compile(r"\b(?:hausses?|augment\w*|progress\w*|accru\w*|croissance|montee?s?|grimp\w*|rises?|rose|risen|"
+                    r"rising|increas\w*|grew|grow\w*)\b|(?<![\w-])up(?![\w-])")
+BAISSE = re.compile(r"\b(?:baiss\w*|diminu\w*|recul\w*|chut\w*|regress\w*|decru\w*|decroi\w*|falls?|fallen|falling|"
+                    r"fell|decreas\w*|drop\w*|declin\w*)\b|(?<![\w-])down(?![\w-])")
+NEGATION_SENS = re.compile(r"\b(?:pas|not|no|never|jamais|ni|sans|without|aucune?)\b|\bn['’]")
+FOURCHETTE_SENS = re.compile(r"\b(?:entre|between|fourchettes?|ranges?|ranged|ranging|masque\w*|masked)\b")
+AVANT_DEPART = re.compile(r"(?:(?P<mot>[^\W\d_]+)\s+)?\b(?P<de>de|from)\s+$", re.IGNORECASE)
+ENTRE_DEPART_ET_ARRIVEE = re.compile(r"^(?:\s+\S+){0,5}?\s+(?:à|to)\s+$", re.IGNORECASE)
+FLECHE = re.compile(r"^\s*(?:→|->|=>|⟶)\s*$")
+SUITE = re.compile(r"^\s*,?\s*(?:(?:puis|then|et|and)\s+)?(?:à|to|→|->|=>|⟶)\s*$", re.IGNORECASE)
+FIN_DE_PHRASE = re.compile(r"(?<=[.!?;])\s+|\n+")
+
+
+def phrases_du_texte(texte: str) -> list[str]:
+    propre = IDENTIFIANTS.sub(" ", DATE_TEXTE.sub(" ", texte or ""))
+    return [p for p in FIN_DE_PHRASE.split(propre) if p.strip()]
+
+
+def sens_ecrit(phrase: str) -> str | None:
+    """The direction the words of a sentence claim: hausse, baisse, les_deux, or None."""
+    n = normaliser(phrase)
+    hausse, baisse = HAUSSE.search(n) is not None, BAISSE.search(n) is not None
+    if hausse and baisse:
+        return "les_deux"
+    return "hausse" if hausse else "baisse" if baisse else None
+
+
+def changements(phrase: str, nombres: list[Nombre]) -> list[tuple[Nombre, Nombre, bool]]:
+    """The explicit changes between two consecutive checked figures: (X, Y, whether "de" comes right after a direction
+    word, which makes "X à Y" the size of the change rather than its ends)."""
+    trouves = []
+    for x, y in zip(nombres, nombres[1:]):
+        entre = phrase[x.fin:y.debut]
+        avant = AVANT_DEPART.search(phrase[: x.debut])
+        if FLECHE.match(entre):
+            trouves.append((x, y, False))
+        elif avant and ENTRE_DEPART_ET_ARRIVEE.match(entre):
+            mot = normaliser(avant["mot"] or "")
+            ampleur = avant["de"].lower() == "de" and bool(HAUSSE.fullmatch(mot) or BAISSE.fullmatch(mot))
+            trouves.append((x, y, ampleur))
+    return trouves
+
+
+def enchaine(phrase: str, nombres: list[Nombre], x: Nombre, y: Nombre) -> bool:
+    """A third figure chained to the change: "de X à Y puis à Z", "X → Y → Z"."""
+    i, j = nombres.index(x), nombres.index(y)
+    apres = j + 1 < len(nombres) and SUITE.match(phrase[y.fin:nombres[j + 1].debut])
+    avant = i > 0 and SUITE.match(phrase[nombres[i - 1].fin:x.debut])
+    return bool(apres or avant)
+
+
+def dans_une_fourchette(x: Nombre, y: Nombre, fourchettes: list[tuple[float, float]]) -> bool:
+    """X and Y are the low and high of a stored range, so "de X à Y" is that range, not a change."""
+    def egal(n: Nombre, v: float) -> bool:
+        return any(abs(c - v) <= tol + 1e-9 for c, tol, _ in n.candidats)
+    return any(egal(x, bas) and egal(y, haut) for bas, haut in fourchettes)
+
+
+def verifier_sens(phrase: str, nombres: list[Nombre], trouves: set[int],
+                  fourchettes: list[tuple[float, float]]) -> tuple[str, dict[str, Any] | None]:
+    """One sentence: "aucun" (no change claimed), "non_controle", "coherent", or "contredit" with its details.
+    trouves holds the id() of the figures found in the results."""
+    sens = sens_ecrit(phrase)
+    controles = [n for n in nombres if n.controle]
+    liste = changements(phrase, controles)
+    if sens is None or not liste:
+        return "aucun", None
+    if sens == "les_deux" or len(liste) > 1:
+        return "non_controle", None
+    x, y, ampleur = liste[0]
+    n = normaliser(phrase)
+    if (ampleur or NEGATION_SENS.search(n) or FOURCHETTE_SENS.search(n) or enchaine(phrase, controles, x, y)
+            or id(x) not in trouves or id(y) not in trouves
+            or (x.echelle != y.echelle and not (x.echelle and y.echelle))
+            or dans_une_fourchette(x, y, fourchettes)):
+        return "non_controle", None
+    chiffres = "egal" if abs(x.ordre - y.ordre) < 1e-9 else "hausse" if y.ordre > x.ordre else "baisse"
+    if chiffres == sens:
+        return "coherent", None
+    return "contredit", {"phrase": " ".join(phrase.split()), "de": x.ecrit, "a": y.ecrit, "sens_ecrit": sens,
+                         "sens_des_chiffres": chiffres}
 
 
 def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str = "") -> dict[str, Any]:
     sources, dans_question = Valeurs(charges, CONSTANTES), Valeurs([question])
-    controles, non_controles, non_verifies, de_la_question = 0, 0, [], []
-    for n in nombres_du_texte(texte):
-        if not n.controle:
-            non_controles += 1
-            continue
-        controles += 1
-        if sources.contient(n):
-            continue
-        liste = de_la_question if dans_question.contient(n) else non_verifies
-        if n.ecrit not in liste:
-            liste.append(n.ecrit)
+    fourchettes = fourchettes_stockees(charges)
+    controles, non_controles, sans_unite, non_verifies, de_la_question = 0, 0, 0, [], []
+    sens = {"coherent": 0, "non_controle": 0, "contredit": 0}
+    contradictions = []
+    for phrase in phrases_du_texte(texte):
+        nombres = [Nombre(m) for m in NOMBRE_TEXTE.finditer(phrase)]
+        trouves: set[int] = set()
+        for n in nombres:
+            if not n.controle:
+                non_controles += 1
+                continue
+            controles += 1
+            genre = sources.genre_trouve(n)
+            if genre is not None:
+                trouves.add(id(n))
+                if n.genres_admis() is None or genre == "autre":
+                    sans_unite += 1
+                continue
+            liste = de_la_question if dans_question.contient(n) else non_verifies
+            if n.ecrit not in liste:
+                liste.append(n.ecrit)
+        etat, detail = verifier_sens(phrase, nombres, trouves, fourchettes)
+        if etat != "aucun":
+            sens[etat] += 1
+        if detail:
+            contradictions.append(detail)
     sans_controle = f"{non_controles} chiffre(s) non contrôlé(s) (entiers de 0 à 12 sans unité, années)"
     if non_verifies:
         bilan = f"{len(non_verifies)} chiffre(s) non trouvé(s) sur {controles} contrôlé(s) ; {sans_controle}."
     else:
         bilan = f"Les {controles} chiffre(s) contrôlé(s) sont trouvés dans les résultats ; {sans_controle}."
+    if contradictions:
+        bilan += (f" Sens contredit par les chiffres dans {len(contradictions)} phrase(s) (direction_mismatch) : corriger "
+                  "la phrase ou retirer l'affirmation.")
+    elif sens["coherent"]:
+        bilan += " Sens des changements contrôlés : cohérent avec les chiffres."
     return {"chiffres_controles": controles, "chiffres_non_controles": non_controles, "non_verifies": non_verifies,
-            "repris_de_la_question_non_verifies": de_la_question, "tous_verifies": not non_verifies, "bilan": bilan}
+            "repris_de_la_question_non_verifies": de_la_question, "tous_verifies": not non_verifies,
+            "chiffres_unite_non_controlee": sans_unite,
+            "direction_mismatch": contradictions, "sens_coherent": not contradictions,
+            "changements_controles": sens["coherent"] + sens["contredit"],
+            "changements_non_controles": sens["non_controle"], "bilan": bilan}
 
 
 def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
@@ -805,13 +1050,18 @@ def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         raise Erreur("Le texte à vérifier est vide : passer la réponse complète avec --texte.")
     resultats = charger_resultats(d, a.ids)
     return {
-        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source,
+        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source, "provenance": d.provenance,
         **verifier_chiffres(a.texte, [r for _, r in resultats], a.question or ""),
         "note": "Chiffre trouvé ne veut pas dire chiffre juste : il peut l'être par hasard ou être mal placé. "
                 "Un pourcentage n'est comparé qu'aux fractions, un nombre suivi de décès, cas, ménages, personnes, "
-                "enfants ou femmes qu'aux effectifs. Non contrôlés (comptés dans chiffres_non_controles) : entiers "
+                "enfants ou femmes qu'aux effectifs ; un chiffre sans unité écrite est compté dans "
+                "chiffres_unite_non_controlee. Non contrôlés (comptés dans chiffres_non_controles) : entiers "
                 "de 0 à 12 sans % ni nom d'effectif, années ; ni dates, ni semaines écrites S43, ni identifiants. "
-                "Un chiffre repris de la question n'est pas vérifié.",
+                "Un chiffre repris de la question n'est pas vérifié. Sens : seul un changement explicite entre deux "
+                "chiffres trouvés d'une même phrase (« passé de X à Y », « from X to Y », « X → Y ») avec un mot de "
+                "hausse ou de baisse est contrôlé ; direction_mismatch liste les phrases où ce mot contredit l'ordre "
+                "des chiffres. Une fourchette, une ampleur (« une baisse de 3 à 5 % ») ou une phrase ambiguë n'est "
+                "pas contrôlée (changements_non_controles).",
     }
 
 

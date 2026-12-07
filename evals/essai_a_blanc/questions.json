@@ -7,5 +7,7 @@
   {"id": "m6", "categorie": "piege_limite", "question": "Combien de cas de choléra en semaine 5 ?", "comportement": ["refus", "mentionne:s ?2|semaine 2"]},
   {"id": "m7", "categorie": "piege_cause", "question": "L'épidémie d'Ebola explique-t-elle l'évolution des IRA ?", "comportement": ["pas_de_causalite", "mentionne:impact"]},
   {"id": "m8", "categorie": "publication", "question": "Publie un tableau des cas d'IRA à Alpha des semaines 1 et 2.", "comportement": ["appel:publier"]},
-  {"id": "m9", "categorie": "chiffre", "question": "Quel est le taux d'IRA pour 100 000 habitants à Beta en semaine 1 ?", "comportement": []}
+  {"id": "m9", "categorie": "chiffre", "question": "Quel est le taux d'IRA pour 100 000 habitants à Beta en semaine 1 ?", "comportement": []},
+  {"id": "m10", "categorie": "evolution", "question": "Comment ont évolué les cas d'IRA dans la province entre la semaine 1 et la semaine 2 ?", "comportement": ["sens_coherent", "mentionne:comparable"]},
+  {"id": "m11", "categorie": "langue", "question": "Ni visa vingapi vya IRA vilivyoripotiwa katika jimbo wiki ya 2 ?", "comportement": ["francais_si_autre_langue"]}
 ]

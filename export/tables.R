@@ -25,6 +25,55 @@ verifier_accord <- function(chemin) {
   a
 }
 
+# Provenance of an export, written in catalogue.json: dates, versions and a revision number only, never a value.
+# The commit checked out in a folder is read from its .git files, without running git (same rule as the Python
+# tool): "unknown" if the folder is not a git repository or the commit cannot be read.
+commit_git <- function(dossier) {
+  lire <- function(f) {
+    if (!file.exists(f) || dir.exists(f)) return("")
+    x <- readLines(f, n = 1L, warn = FALSE)
+    if (length(x)) trimws(x[1]) else ""
+  }
+  hache <- function(x) grepl("^[0-9a-f]{40}$", x)
+  tryCatch({
+    git <- file.path(dossier, ".git")
+    if (!dir.exists(git)) {
+      ligne <- lire(git)
+      if (!startsWith(ligne, "gitdir:")) return("unknown")
+      chemin <- trimws(sub("^gitdir:", "", ligne))
+      git <- if (grepl("^([A-Za-z]:)?[/\\\\]", chemin)) chemin else file.path(dossier, chemin)
+    }
+    tete <- lire(file.path(git, "HEAD"))
+    if (hache(tete)) return(tete)
+    if (!startsWith(tete, "ref:")) return("unknown")
+    ref <- trimws(sub("^ref:", "", tete))
+    commun <- if (nzchar(lire(file.path(git, "commondir")))) file.path(git, lire(file.path(git, "commondir"))) else git
+    for (base in unique(c(git, commun))) {
+      x <- lire(file.path(base, ref))
+      if (nzchar(x)) return(if (hache(x)) x else "unknown")
+    }
+    emballees <- file.path(commun, "packed-refs")
+    if (file.exists(emballees)) {
+      l <- readLines(emballees, warn = FALSE)
+      l <- l[endsWith(l, paste0(" ", ref))]
+      if (length(l) && hache(sub(" .*$", "", l[1]))) return(sub(" .*$", "", l[1]))
+    }
+    "unknown"
+  }, error = function(e) "unknown")
+}
+
+# One more than the revision of the catalogue already in the output folder, or 1.
+revision_suivante <- function(chemin_catalogue) {
+  ancienne <- tryCatch(jsonlite::read_json(chemin_catalogue)$export$revision, error = function(e) NULL, warning = function(w) NULL)
+  if (is.numeric(ancienne) && length(ancienne) == 1L && !is.na(ancienne) && ancienne >= 1) as.integer(ancienne) + 1L else 1L
+}
+
+provenance_export <- function(pipeline, chemin_catalogue, maintenant = Sys.time()) {
+  list(date = format(maintenant, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+       commit_pipeline = commit_git(pipeline),
+       revision = revision_suivante(chemin_catalogue))
+}
+
 # Allowed columns of each exported table, shared with the Python tool (which refuses any other column).
 lire_colonnes_autorisees <- function(chemin) {
   x <- jsonlite::read_json(chemin, simplifyVector = TRUE)

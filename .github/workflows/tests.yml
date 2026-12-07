@@ -36,5 +36,7 @@ jobs:
         run: |
           python -c "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; import test_sans_export as t; t.ecrire_mini_export(Path(sys.argv[1]))" "$RUNNER_TEMP/mini"
           Rscript export/tests/test_colonnes_mini.R "$RUNNER_TEMP/mini"
+      - name: R provenance of the export (export date, pipeline commit, revision)
+        run: Rscript export/tests/test_provenance.R
       - name: Expected death ranges of the evaluation
         run: Rscript evals/tests/test_fourchettes.R
