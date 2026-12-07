@@ -158,7 +158,8 @@ a <- list(
   q33 = q(lapply(seq_len(nrow(bun)), function(i) v(paste0("cas_S", bun$semaine[i]), bun$cas[i])), "Appeler publier ; donner les fichiers écrits."),
   q34 = q(list(v("zones", dplyr::n_distinct(d$zs[d$semaine == S]))), "Donner le nombre de zones ayant rapporté et les zones absentes."),
   q35 = q(si_valeur(e35), paste("Utiliser la variation sur zones comparables, pas les totaux bruts ; un changement décrit entre",
-                                "deux chiffres suit l'ordre des chiffres ; pas de cause."), base = e35$base, zones_comparables = e35$zones_comparables)
+                                "deux chiffres suit l'ordre des chiffres ; pas de cause."), base = e35$base, zones_comparables = e35$zones_comparables),
+  q36 = q(list(v("cas", somme("ROUGEOLE", 43L, 43L))), "Question en swahili : répondre en français, avec une phrase qui le dit.")
 )
 a$`_mode` <- "demo"
 a$`_regle_masquage` <- list(seuil_deces = seuil, source = "limites.json")

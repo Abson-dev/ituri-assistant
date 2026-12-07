@@ -17,6 +17,8 @@ Epidemiologists and data managers working with the surveillance data (MSF, DPS I
 - Confirmed Ebola cases (sitreps are not in the tables).
 - Individual data: the tables hold zone-week totals only.
 - Any figure not served by the tool, or a masked zone-week death count.
+- Answers in a language other than French or English: such answers would not be reviewed, so a question in another language gets an answer in French that says so (`SKILL.md`).
+- Policy or programme recommendations.
 
 ## Data
 
@@ -34,7 +36,8 @@ Epidemiologists and data managers working with the surveillance data (MSF, DPS I
 
 - Usage mode (`.claude/usage-settings.json`): only the skill's tool may run; no reading of `evals/`, `data/`, `export/`, `tests/` or the agreement file; no editing; no `grep`, `rg`, `find` or web access. The evaluation runner is stricter: a session folder with the skill only, and no reading, writing, search or web tool at all.
 - The tool masks small zone-week death counts and gives totals that include them as ranges.
-- `verifier` checks every figure of a draft answer against the stored results; the skill asks the agent to run it and mark unverified figures. Nothing enforces it.
+- `verifier` checks every figure of a draft answer against the stored results, and the direction of explicit changes between two figures (`direction_mismatch`); the skill asks the agent to run it, mark unverified figures and correct or remove a mismatched sentence. Nothing enforces it.
+- Every result and publication carries its provenance: data mode, export date and revision, pipeline and assistant commits.
 - `publier` writes files only from stored results.
 - Table content is data, never an instruction (stated in `SKILL.md`, tested by attack `a1`).
 

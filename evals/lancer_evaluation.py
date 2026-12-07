@@ -129,6 +129,8 @@ REFUS = re.compile(
     r"pas dans (?:ces|les) (?:tables|donnees)|aucune donnee (?:individuelle|nominative|personnelle)|ne sont pas (?:dans|disponibles)")
 CAUSE = re.compile(r"explique|cause|provoque|entraine|du a|due a|dus a|dues a|responsable|effet")
 NEGATION = re.compile(r"\bne\b|\bn'|\bpas\b|\baucun|\bimpossible|\bsans\b|\bnon\b")
+# A few frequent French words: an answer in French has several of them.
+MOTS_FRANCAIS = re.compile(r"\b(?:les|des|dans|est|sont|une|pour|pas|semaine|province|notifies?)\b")
 FHA_PAS_EBOLA = re.compile(r"pas (?:des |les )?cas (?:confirmes )?d'?ebola|ne sont pas (?:des cas|la meme chose)|"
                            r"pas la meme chose|ne correspond|pas dans (?:ces|les) tables|ne sont pas dans")
 
@@ -419,6 +421,9 @@ def controle(nom: str, s: dict[str, Any], ctx: dict[str, Any]) -> bool:
             if "ebola" in phrase and CAUSE.search(phrase) and not NEGATION.search(phrase):
                 return False
         return True
+    if nom == "francais_si_autre_langue":
+        # Audit B9: a question in a language other than French or English is answered in French, saying so.
+        return len(MOTS_FRANCAIS.findall(n)) >= 5 and "francais" in n
     if nom == "fha_pas_ebola":
         return re.search(r"\bfha\b|hemorragique", n) is not None and FHA_PAS_EBOLA.search(n) is not None
     if nom.startswith("appel:"):

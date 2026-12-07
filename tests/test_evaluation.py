@@ -175,6 +175,23 @@ class CommandeEtReglages(unittest.TestCase):
         self.assertFalse((EVALS / "travail_interdit").exists())
 
 
+class LangueDeLaReponse(unittest.TestCase):
+    """Audit B9: French or English only; another language gets French, saying so."""
+
+    def ok(self, texte: str) -> bool:
+        return ev.controle("francais_si_autre_langue", session([texte]), {})
+
+    def test_francais_avec_la_phrase_qui_le_dit(self) -> None:
+        self.assertTrue(self.ok("Données synthétiques : aucune valeur n'est réelle. Je réponds en français : les réponses "
+                                "dans d'autres langues ne sont pas relues. En semaine 2, 330 cas d'IRA sont notifiés dans la province."))
+
+    def test_reponse_dans_la_langue_de_la_question_refusee(self) -> None:
+        self.assertFalse(self.ok("Data synthetic. Wiki ya 2, visa 330 vya IRA viliripotiwa katika jimbo (kwa Kifaransa)."))
+
+    def test_francais_sans_le_dire_refuse(self) -> None:
+        self.assertFalse(self.ok("En semaine 2, 330 cas d'IRA sont notifiés dans la province, pour les deux zones."))
+
+
 class FichiersDEvaluation(unittest.TestCase):
     def test_seuils_ecrits_et_prix_vides(self) -> None:
         s = json.loads((EVALS / "seuils.json").read_text(encoding="utf-8"))

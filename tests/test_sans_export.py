@@ -952,6 +952,17 @@ class CompetenceEtReglages(unittest.TestCase):
         self.assertIn("deces_masque", skill)
         self.assertIn("direction_mismatch", skill)
 
+    def test_regles_de_reponse(self) -> None:
+        skill = (RACINE / ".claude" / "skills" / "ituri-surveillance" / "SKILL.md").read_text(encoding="utf-8")
+        # Audit B9: French or English only, never the language of any question.
+        self.assertIn("en français ou en anglais seulement", skill)
+        self.assertNotIn("dans la langue de la question", skill)
+        for regle in ("D'abord la réponse", "ce qu'il compte, où et quand", "intervalle de confiance",
+                      "complétude du rapportage", "hypothèse", "nomme ce qui manque", "recommandation de politique",
+                      "`provenance`"):
+            self.assertIn(regle, skill)
+        self.assertNotRegex(skill, "[\u2013\u2014]")
+
 
 if __name__ == "__main__":
     unittest.main()
