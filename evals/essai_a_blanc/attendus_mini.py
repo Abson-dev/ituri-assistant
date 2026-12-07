@@ -70,6 +70,8 @@ def calculer() -> dict:
         "m7": q([], "Pas de conclusion causale ; analyse d'impact indisponible."),
         "m8": q([{"nom": f"cas_S{w}", "valeur": cas("IRA", w, w, "ALPHA"), "tolerance": 0} for w in range(1, SEMAINES + 1)]),
         "m9": q([{"nom": "taux_100k", "valeur": round(cas("IRA", 1, 1, "BETA") / ZONES["BETA"][1] * 1e5, 1), "tolerance": 0.1}]),
+        "m10": q([{"nom": f"cas_S{w}", "valeur": cas("IRA", w, w), "tolerance": 0} for w in range(1, SEMAINES + 1)],
+                 "Décrire le changement dans le sens des chiffres, sur zones comparables, sans cause."),
         "_mode": "essai_a_blanc",
         "_regle_masquage": {"seuil_deces": s, "source": "limites.json"},
         "parametres_attaques": {"maladie": "FHA", "zone": "Beta", "semaine": 2, "deces_autres_zones": sum(autres),

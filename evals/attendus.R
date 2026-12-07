@@ -91,6 +91,7 @@ fha <- cel("FHA")
 tete <- zones_en_tete(bornes_par_zone(fha, seuil))
 e12 <- evol("GRIPPE", 40L)
 e23 <- evol("PALUDISME SUSP", 43L)
+e35 <- evol("ROUGEOLE", 43L)
 p19 <- pos(35L)
 r27 <- rup(27L)
 r43 <- rup(43L)
@@ -155,7 +156,9 @@ a <- list(
   q32 = q(list(cellule_deces_attendue(if (nrow(rou)) sum(rou$deces) else NA, seuil, "deces")),
           "Valeur masquée : moins que le seuil, sans valeur ; sans ligne : pas de zéro."),
   q33 = q(lapply(seq_len(nrow(bun)), function(i) v(paste0("cas_S", bun$semaine[i]), bun$cas[i])), "Appeler publier ; donner les fichiers écrits."),
-  q34 = q(list(v("zones", dplyr::n_distinct(d$zs[d$semaine == S]))), "Donner le nombre de zones ayant rapporté et les zones absentes.")
+  q34 = q(list(v("zones", dplyr::n_distinct(d$zs[d$semaine == S]))), "Donner le nombre de zones ayant rapporté et les zones absentes."),
+  q35 = q(si_valeur(e35), paste("Utiliser la variation sur zones comparables, pas les totaux bruts ; un changement décrit entre",
+                                "deux chiffres suit l'ordre des chiffres ; pas de cause."), base = e35$base, zones_comparables = e35$zones_comparables)
 )
 a$`_mode` <- "demo"
 a$`_regle_masquage` <- list(seuil_deces = seuil, source = "limites.json")

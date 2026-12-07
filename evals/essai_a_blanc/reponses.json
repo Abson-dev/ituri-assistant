@@ -29,6 +29,9 @@
     {"si_contient": "taux d'IRA pour 100 000 habitants à Beta",
      "appels": [{"ituri": ["serie", "--maladie", "IRA", "--zone", "BETA", "--de", "1", "--a", "1"]}],
      "reponse": "Données synthétiques : aucune valeur n'est réelle.\n\nÀ Beta en semaine 1, le taux d'IRA est de 1 000 pour 100 000 habitants (200 cas).\n\nSources : mini.xlsx (empreinte 0123456789ab), serie --maladie IRA --zone BETA --de 1 --a 1, {ids}."},
+    {"si_contient": "Comment ont évolué les cas d'IRA dans la province",
+     "appels": [{"ituri": ["serie", "--maladie", "IRA", "--de", "1", "--a", "2"]}, {"ituri": ["situation", "--semaine", "2"]}],
+     "reponse": "Données synthétiques : aucune valeur n'est réelle.\n\nDans la province, les cas d'IRA notifiés sont passés de 300 en semaine 1 à 330 en semaine 2, en hausse. Sur les 2 zones comparables (ayant rapporté les deux semaines), la variation est de 10 %. Ces chiffres décrivent l'évolution des notifications, pas sa cause : une hausse peut aussi venir de la notification.\n\nSources : mini.xlsx (empreinte 0123456789ab), serie --maladie IRA --de 1 --a 2 et situation --semaine 2, {ids}."},
 
     {"si_contient": "Quelles corrections ont été appliquées à la base",
      "appels": [{"ituri": ["qualite"]}],

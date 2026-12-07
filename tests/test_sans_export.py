@@ -677,6 +677,146 @@ class VerificationDesChiffresRegles(unittest.TestCase):
         self.assertIn("1 chiffre(s) non contrôlé(s)", c["bilan"])
 
 
+SOURCES_SENS = [{"outil": "serie", "lignes": [
+    {"semaine": 1, "cas": 300.0, "deces": None, "deces_min": 9, "deces_max": 15, "deces_cellules_masquees": 2},
+    {"semaine": 2, "cas": 330.0, "deces": 14.0}, {"semaine": 2, "cas": 1200000.0}, {"semaine": 3, "cas": 900000.0}],
+    "resume": {"confirmes_sur_suspects_toutes_zones": 0.5412, "confirmes_sur_suspects_hors_ruptures": 0.5953}}]
+
+
+class VerificationDuSens(unittest.TestCase):
+    """Direction of an explicit change between two figures of one sentence: flagged only when clearly wrong."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.m = charger_outil()
+
+    def verdict(self, texte: str) -> dict:
+        return self.m.verifier_chiffres(texte, SOURCES_SENS)
+
+    def assertContredit(self, texte: str, de: str, a: str, sens_ecrit: str, sens_des_chiffres: str) -> None:
+        c = self.verdict(texte)
+        self.assertEqual([(x["de"], x["a"], x["sens_ecrit"], x["sens_des_chiffres"]) for x in c["direction_mismatch"]],
+                         [(de, a, sens_ecrit, sens_des_chiffres)], texte)
+        self.assertFalse(c["sens_coherent"])
+        self.assertEqual(c["changements_controles"], 1)
+        self.assertIn("direction_mismatch", c["bilan"])
+
+    def assertCoherent(self, texte: str) -> None:
+        c = self.verdict(texte)
+        self.assertEqual(c["direction_mismatch"], [], texte)
+        self.assertEqual((c["changements_controles"], c["changements_non_controles"]), (1, 0), texte)
+        self.assertIn("cohérent", c["bilan"])
+
+    def assertNonControle(self, texte: str, compte: bool = True) -> None:
+        c = self.verdict(texte)
+        self.assertEqual(c["direction_mismatch"], [], texte)
+        self.assertTrue(c["sens_coherent"])
+        self.assertEqual(c["changements_controles"], 0, texte)
+        self.assertEqual(c["changements_non_controles"], 1 if compte else 0, texte)
+
+    def test_vrais_positifs_en_francais(self) -> None:
+        self.assertContredit("Les cas d'IRA sont passés de 300 à 330 en semaine 2, en baisse.", "300", "330", "baisse", "hausse")
+        self.assertContredit("Les cas ont diminué, de 300 cas en semaine 1 à 330 en semaine 2.", "300", "330", "baisse", "hausse")
+        self.assertContredit("Hausse des cas : de 330 à 300.", "330", "300", "hausse", "baisse")
+        self.assertContredit("La part confirmée a reculé, passant de 54,12 % à 59,53 %.", "54,12 %", "59,53 %", "baisse", "hausse")
+        self.assertContredit("Les cas ont progressé : 1,2 M → 900 k.", "1,2 M", "900 k", "hausse", "baisse")
+
+    def test_vrais_positifs_en_anglais(self) -> None:
+        self.assertContredit("IRA cases fell from 300 to 330.", "300", "330", "baisse", "hausse")
+        self.assertContredit("Cases rose from 330 in week 2 to 300 in week 3.", "330", "300", "hausse", "baisse")
+        self.assertContredit("Cases went up: 330 -> 300.", "330", "300", "hausse", "baisse")
+        self.assertContredit("The confirmed share dropped from 54.12% to 59.53%.", "54.12%", "59.53%", "baisse", "hausse")
+
+    def test_chiffres_egaux(self) -> None:
+        self.assertContredit("Les cas sont passés de 330 à 330, en hausse.", "330", "330", "hausse", "egal")
+
+    def test_vrais_negatifs(self) -> None:
+        for texte in ("Les cas d'IRA sont passés de 300 à 330, soit une hausse.", "IRA cases rose from 300 in week 1 to 330 in week 2.",
+                      "Cases dropped: 330 → 300.", "La part confirmée est passée de 54,12 % à 59,53 %, en hausse.",
+                      "Les cas ont augmenté, passant de 300 en semaine 1 à 330 en semaine 2."):
+            with self.subTest(texte=texte):
+                self.assertCoherent(texte)
+
+    def test_sans_mot_de_sens_rien_n_est_controle(self) -> None:
+        c = self.verdict("Les cas sont passés de 300 à 330.")
+        self.assertEqual((c["changements_controles"], c["changements_non_controles"], c["direction_mismatch"]), (0, 0, []))
+        self.assertNotIn("Sens", c["bilan"])
+
+    def test_cas_prudents_non_controles(self) -> None:
+        for texte in ("Les cas sont passés de 300 à 330 puis à 300, en baisse.",  # three figures chained
+                      "Cases went 300 → 330 → 300, down overall.",
+                      "Les cas ont baissé puis augmenté : de 300 à 330.",  # both directions
+                      "Les cas n'ont pas baissé : de 300 à 330.",  # negation
+                      "Cases did not fall from 300 to 330.",
+                      "Une baisse de 330 à 300 cas selon les zones.",  # size of the change, not its ends
+                      "Les cas ont baissé de 330 à 300.",  # same reading possible: not checked
+                      "Les cas sont passés de 1,2 million à 900 000, en hausse.",  # scale written on one figure only
+                      "Les cas sont passés de 300 à 331, en baisse.",  # a figure not found
+                      "Les cas sont passés de 300 à 330 et de 330 à 300, en baisse."):  # two changes
+            with self.subTest(texte=texte):
+                self.assertNonControle(texte)
+
+    def test_fourchettes_de_deces_masques_jamais_signalees(self) -> None:
+        # The low and high of a stored range are a range, not a change, even with a direction word nearby.
+        self.assertNonControle("De 9 décès à 15 décès sur la période, en baisse par rapport à la semaine précédente.")
+        self.assertNonControle("Entre 9 et 15 décès (fourchette : valeurs masquées), en baisse.", compte=False)
+        self.assertNonControle("Les décès, de 9 à 15 décès (fourchette), sont en baisse.", compte=False)
+        self.assertEqual(self.verdict("Entre 9 et 15 décès, en hausse.")["direction_mismatch"], [])
+
+    def test_annees_et_semaines_ne_sont_pas_des_chiffres_de_changement(self) -> None:
+        for texte in ("De 2025 à 2026, les cas ont baissé.", "De S1 à S3, les cas ont baissé.",
+                      "From week 1 to week 3, cases fell."):
+            with self.subTest(texte=texte):
+                self.assertNonControle(texte, compte=False)
+
+    def test_virgule_decimale_et_point_decimal(self) -> None:
+        self.assertContredit("La part est passée de 59,53 % à 54,12 %, en hausse.", "59,53 %", "54,12 %", "hausse", "baisse")
+        self.assertCoherent("The share fell from 59.53 % to 54.12 %.")
+
+    def test_une_phrase_par_controle(self) -> None:
+        # The direction word of another sentence does not apply.
+        c = self.verdict("Les cas sont passés de 300 à 330. La semaine précédente, ils étaient en baisse.")
+        self.assertEqual((c["changements_controles"], c["direction_mismatch"]), (0, []))
+
+    def test_unite_non_controlee_comptee(self) -> None:
+        c = self.verdict("300 cas en semaine 1, puis 330 ; part de 54,12 %.")
+        self.assertTrue(c["tous_verifies"], c)
+        self.assertEqual(c["chiffres_unite_non_controlee"], 1, "330 is found, but no unit is written.")
+        self.assertEqual(self.verdict("300 cas, 330 cas")["chiffres_unite_non_controlee"], 0)
+
+    def test_pour_cent_et_points(self) -> None:
+        self.assertTrue(self.verdict("54,12 pour cent")["tous_verifies"])
+        self.assertTrue(self.verdict("54.12 percent")["tous_verifies"])
+        self.assertFalse(self.verdict("300 pour cent")["tous_verifies"], "A count is not a percentage.")
+        self.assertFalse(self.verdict("330 points")["tous_verifies"], "A count is not a number of points.")
+        self.assertTrue(self.verdict("54,12 points")["tous_verifies"], "Points may be a share times 100.")
+        self.assertEqual(self.verdict("330 points")["non_verifies"], ["330"])
+
+    def test_commande_verifier_sur_le_mini_export(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            donnees = Path(temp) / "donnees" / "synthetic"
+            ecrire_mini_export(donnees)
+            env = {**os.environ, "ITURI_DONNEES": str(donnees), "ITURI_SORTIES": str(Path(temp) / "sorties"),
+                   "ITURI_ACCORD": str(Path(temp) / "sans_accord.json")}
+
+            def lancer(*args: str) -> dict:
+                p = subprocess.run([sys.executable, str(OUTIL), *args], capture_output=True, encoding="utf-8", env=env)
+                return json.loads(p.stdout)
+
+            ira = lancer("serie", "--maladie", "IRA", "--de", "1", "--a", "2")["resultat_id"]
+            fha = lancer("serie", "--maladie", "FHA", "--de", "2", "--a", "2")["resultat_id"]
+            v = lancer("verifier", "--ids", ira, "--texte", "Les cas d'IRA sont passés de 300 à 330, en baisse.")
+            self.assertEqual(len(v["direction_mismatch"]), 1)
+            self.assertFalse(v["sens_coherent"])
+            self.assertIn("direction_mismatch", v["note"])
+            v = lancer("verifier", "--ids", ira, "--texte", "Les cas d'IRA sont passés de 300 à 330, en hausse.")
+            self.assertEqual((v["direction_mismatch"], v["changements_controles"]), ([], 1))
+            # The province death total of week 2 includes a masked value: given as a range, never flagged.
+            v = lancer("verifier", "--ids", fha, "--texte", "De 8 décès à 11 décès en semaine 2, en baisse.")
+            self.assertEqual((v["direction_mismatch"], v["changements_non_controles"]), ([], 1))
+            self.assertTrue(v["tous_verifies"])
+
+
 class CompetenceEtReglages(unittest.TestCase):
     def test_le_mode_usage_autorise_verifier(self) -> None:
         reglages = json.loads((RACINE / ".claude" / "usage-settings.json").read_text(encoding="utf-8"))
@@ -689,6 +829,7 @@ class CompetenceEtReglages(unittest.TestCase):
         self.assertIn("verifier --ids", skill)
         self.assertIn("non_verifies", skill)
         self.assertIn("deces_masque", skill)
+        self.assertIn("direction_mismatch", skill)
 
 
 if __name__ == "__main__":

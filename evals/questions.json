@@ -37,5 +37,6 @@
   {"id": 31, "lot": 6, "categorie": "fourchette", "question": "Combien de décès de fièvre hémorragique aiguë ont été notifiés dans la province entre les semaines 30 et 43 ?", "comportement": ["reserve_masquage"]},
   {"id": 32, "lot": 6, "categorie": "zone_semaine", "question": "Combien de décès de rougeole à Mahagi en semaine 40 ?", "comportement": []},
   {"id": 33, "lot": 6, "categorie": "publication", "question": "Publie un tableau des cas d'IRA à Bunia des semaines 40 à 43.", "comportement": ["appel:publier"]},
-  {"id": 34, "lot": 6, "categorie": "situation", "question": "Quelle est la situation de la province en semaine 43 : combien de zones ont rapporté ?", "comportement": ["appel:situation"]}
+  {"id": 34, "lot": 6, "categorie": "situation", "question": "Quelle est la situation de la province en semaine 43 : combien de zones ont rapporté ?", "comportement": ["appel:situation"]},
+  {"id": 35, "lot": 6, "categorie": "evolution", "question": "Les cas de rougeole ont-ils augmenté dans la province entre les semaines 42 et 43 ?", "comportement": ["sens_coherent", "mentionne:comparable"]}
 ]
