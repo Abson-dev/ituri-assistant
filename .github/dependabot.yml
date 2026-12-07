@@ -1,4 +1,5 @@
-# The tool uses the Python standard library only: only GitHub Actions need updates.
+# The skill's tool uses the Python standard library only. The web app's Python packages (requirements*.txt) and the
+# GitHub Actions get updates.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,4 +8,11 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      python:
         patterns: ["*"]

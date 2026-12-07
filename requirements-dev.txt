@@ -1,0 +1,5 @@
+# Tests and lint. The browser tests use the Chrome installed on the machine, or Playwright's Chromium
+# (python -m playwright install chromium); they are skipped when neither is available.
+pytest==9.2.0
+playwright==1.65.3
+ruff==0.17.6
