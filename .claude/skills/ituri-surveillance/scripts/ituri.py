@@ -1200,24 +1200,39 @@ def synonymes(chemin: Path = CHEMIN_SYNONYMES) -> list[list[str]]:
     return [[" ".join(mots_de(f)) for f in g if mots_de(f)] for g in groupes]
 
 
-def expression_fts(requete: str) -> tuple[str, list[str]]:
-    """The FTS5 query of a question in plain words, and the terms to centre the extracts on. Only words go into the
-    query, each between double quotes (no operator, parenthesis or column filter can come from the text): the words of
-    the question, a word of 5 letters or more also as a prefix without its plural s or x ("seuils" finds "seuil"), and
-    the other forms of each bilingual group of synonymes_documents.json found in the question, as phrases. Joined by
-    OR: BM25 ranks first the passages that hold the most of them."""
+def expression_fts(requete: str) -> tuple[str, list[str], list[list[str]]]:
+    """The FTS5 query of a question in plain words, the terms to centre the extracts on, and the concepts of the
+    question. Only words go into the query, each between double quotes (no operator, parenthesis or column filter can
+    come from the text): the words of the question, a word of 5 letters or more as a prefix without its plural s or x
+    ("seuils" finds "seuil"), and the other forms of each bilingual group of synonymes_documents.json found in the
+    question, as phrases. Joined by OR. A concept is one word of the question with its alternatives (its prefix, and
+    the other forms of its synonym group): the passages that cover the most concepts come first, then BM25 decides."""
     mots = [m for m in dict.fromkeys(mots_de(requete)) if m not in MOTS_VIDES][:30]
-    termes = []
+    prefixes = {}
     for m in mots:
         base = m[:-1] if len(m) >= 5 and m[-1] in "sx" else m
-        termes.append(f'"{base}"*' if len(base) >= 4 else f'"{m}"')
+        prefixes[m] = base if len(base) >= 4 else None
+    termes = [f'"{p}"*' if p else f'"{m}"' for m, p in prefixes.items()]
     texte = " " + " ".join(mots_de(requete)) + " "
-    phrases = []
+    phrases, autres = [], {m: [] for m in mots}
     for groupe in synonymes():
-        if any(f" {forme} " in texte for forme in groupe):
-            phrases += [forme for forme in groupe if f" {forme} " not in texte]
+        trouvees = [forme for forme in groupe if f" {forme} " in texte]
+        if trouvees:
+            nouvelles = [forme for forme in groupe if forme not in trouvees]
+            phrases += nouvelles
+            for forme in trouvees:
+                for m in forme.split():
+                    if m in autres:
+                        autres[m] += nouvelles
     termes += [f'"{p}"' for p in phrases]
-    return " OR ".join(dict.fromkeys(termes)), list(dict.fromkeys([*mots, *phrases]))
+    concepts = [[f" {prefixes[m]}" if prefixes[m] else f" {m} ", *(f" {a} " for a in autres[m])] for m in mots]
+    return " OR ".join(dict.fromkeys(termes)), list(dict.fromkeys([*mots, *phrases])), concepts
+
+
+def couverture(texte: str, concepts: list[list[str]]) -> int:
+    """How many concepts of the question a text holds (a concept: any of its alternatives, as words or prefixes)."""
+    mots = " " + " ".join(mots_de(texte)) + " "
+    return sum(1 for c in concepts if any(a in mots for a in c))
 
 
 def ouvrir_index() -> tuple[sqlite3.Connection, dict[str, str]]:
@@ -1284,7 +1299,7 @@ def chercher_documents(_d: Donnees | None, a: argparse.Namespace) -> dict[str, A
         raise Erreur(f"limite doit être entre 1 et {LIMITE_DOCUMENTS_MAX}.")
     if a.langue and a.langue not in ("fr", "en"):
         raise Erreur("langue : fr ou en.")
-    expression, termes = expression_fts(requete)
+    expression, termes, concepts = expression_fts(requete)
     if not expression:
         raise Erreur("Requête sans mot utile : ajouter des mots-clés (par exemple « seuil d'alerte rougeole »).")
     con, meta = ouvrir_index()
@@ -1304,6 +1319,8 @@ def chercher_documents(_d: Donnees | None, a: argparse.Namespace) -> dict[str, A
             f"WHERE {' AND '.join(conditions)} ORDER BY score LIMIT 300", valeurs).fetchall()
         docs = {r[0]: r for r in con.execute(
             "SELECT id, titre, organisation, annee, langue, type_document, url, licence FROM documents")}
+        # The passages that cover the most words of the question (or their synonyms) come first, then BM25.
+        lignes.sort(key=lambda r: (-couverture(f"{docs.get(r[0], ('', ''))[1]} {r[2]}", concepts), r[3]))
     except sqlite3.Error as exc:
         raise Erreur(f"Recherche impossible dans l'index des documents ({exc}) : le reconstruire.") from exc
     finally:

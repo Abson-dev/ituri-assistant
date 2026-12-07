@@ -20,7 +20,7 @@
     ["peste", "plague"],
     ["fièvre hémorragique", "fièvres hémorragiques", "haemorrhagic fever", "hemorrhagic fever", "viral haemorrhagic fever", "FHA", "FHV", "VHF"],
     ["maladie à virus Ebola", "MVE", "Ebola virus disease", "EVD"],
-    ["variole simienne", "mpox", "monkeypox"],
+    ["variole simienne", "mpox", "monkeypox", "MPXV"],
     ["infection respiratoire aiguë", "infections respiratoires aiguës", "IRA", "acute respiratory infection", "acute respiratory infections", "ARI"],
     ["malnutrition aiguë", "acute malnutrition"],
     ["insécurité alimentaire", "food insecurity"],
@@ -36,6 +36,8 @@
     ["surveillance à base communautaire", "community-based surveillance"],
     ["recherche des contacts", "suivi des contacts", "contact tracing"],
     ["qualité des données", "data quality"],
+    ["évaluation de la surveillance", "évaluation du système de surveillance", "évaluation d'un système de surveillance", "evaluating surveillance systems", "surveillance evaluation", "evaluation of surveillance systems"],
+    ["système de surveillance", "systèmes de surveillance", "surveillance system", "surveillance systems"],
     ["positivité", "taux de positivité", "positivity rate", "test positivity"],
     ["test de diagnostic rapide", "TDR", "rapid diagnostic test", "RDT"]
   ]
