@@ -107,7 +107,9 @@ catalogue <- list(
     meningite = sprintf("Alerte à partir de %d et épidémie à partir de %d cas par semaine pour 100 000 habitants ; seuils à valider avec la DPS",
                         cfg$seuils$meningite_alerte, cfg$seuils$meningite_epidemique)
   ),
-  tables = c("observations", "rapportage", "ruptures", "positivite", "evolutions", "alertes", "journal", "conflits")
+  tables = c("observations", "rapportage", "ruptures", "positivite", "evolutions", "alertes", "journal", "conflits"),
+  # Export date (UTC), pipeline commit ("unknown" outside a git repository) and revision of this output folder.
+  export = provenance_export(pipeline, file.path(sortie, "catalogue.json"))
 )
 
 autorisees <- lire_colonnes_autorisees(file.path(dirname(ici), ".claude/skills/ituri-surveillance/scripts/colonnes_autorisees.json"))
@@ -121,5 +123,6 @@ ecrire <- function(x, nom) readr::write_csv(x, file.path(sortie, paste0(nom, ".c
 for (nom in names(tables_ecrites)) ecrire(tables_ecrites[[nom]], nom)
 jsonlite::write_json(catalogue, file.path(sortie, "catalogue.json"), auto_unbox = TRUE, pretty = TRUE)
 
-cat(sprintf("%s export written to %s\n  %d observations, %d zones, weeks %d-%d\n",
-            if (reelles) "REAL DATA" else "Synthetic", sortie, nrow(observations), length(zones), min(semaines), max(semaines)))
+cat(sprintf("%s export written to %s\n  %d observations, %d zones, weeks %d-%d\n  revision %d, pipeline commit %s\n",
+            if (reelles) "REAL DATA" else "Synthetic", sortie, nrow(observations), length(zones), min(semaines), max(semaines),
+            catalogue$export$revision, substr(catalogue$export$commit_pipeline, 1, 12)))

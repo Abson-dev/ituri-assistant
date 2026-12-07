@@ -241,6 +241,17 @@ class EssaiABlanc(unittest.TestCase):
         self.assertTrue(self.rapport["meta"]["essai_a_blanc"])
         self.assertGreater(self.rapport["couts"]["m1"]["entree"], 0, "Token counts are reported.")
 
+    def test_provenance_des_resultats_de_session(self) -> None:
+        env = json.loads((self.travail / "reglages" / "m1.json").read_text(encoding="utf-8"))["env"]
+        self.assertEqual(env["ITURI_COMMIT_ASSISTANT"], self.rapport["meta"]["commit"],
+                         "The copied skill has no .git: the runner gives the tool the assistant commit.")
+        resultats = list((self.travail / "donnees" / "m1" / "resultats").glob("r-*.json"))
+        self.assertTrue(resultats)
+        for chemin in resultats:
+            p = json.loads(chemin.read_text(encoding="utf-8"))["provenance"]
+            self.assertEqual(p["assistant"]["commit"], self.rapport["meta"]["commit"])
+            self.assertEqual(p["donnees"], "synthetiques")
+
     def test_sens_des_changements_dans_le_rapport(self) -> None:
         self.assertEqual(self.rapport["sens"]["reponses_sens_contredit"], 0)
         self.assertEqual(self.rapport["sens"]["part_reponses_sens_contredit"], 0.0)

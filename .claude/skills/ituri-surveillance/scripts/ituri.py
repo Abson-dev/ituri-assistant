@@ -88,6 +88,44 @@ def verifier_accord() -> None:
         raise Erreur(f"{refus} (exclusions pas encore prises en charge).")
 
 
+INCONNU = "unknown"
+HACHE_GIT = re.compile(r"[0-9a-f]{40}")
+
+
+def commit_git(racine: Path) -> str:
+    """The commit checked out in racine, read from its .git files (no git command, no subprocess). Handles a git
+    worktree (.git file) and packed refs. "unknown" when it cannot be read, for example in a copy without .git."""
+    try:
+        git = racine / ".git"
+        if git.is_file():
+            git = racine / git.read_text(encoding="utf-8").split("gitdir:", 1)[1].strip()
+        tete = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if HACHE_GIT.fullmatch(tete):
+            return tete
+        if not tete.startswith("ref:"):
+            return INCONNU
+        ref = tete[4:].strip()
+        commun = git / (git / "commondir").read_text(encoding="utf-8").strip() if (git / "commondir").is_file() else git
+        for base in (git, commun):
+            if (base / ref).is_file():
+                valeur = (base / ref).read_text(encoding="utf-8").strip()
+                return valeur if HACHE_GIT.fullmatch(valeur) else INCONNU
+        if (commun / "packed-refs").is_file():
+            for ligne in (commun / "packed-refs").read_text(encoding="utf-8").splitlines():
+                hache, _, nom = ligne.partition(" ")
+                if nom.strip() == ref and HACHE_GIT.fullmatch(hache):
+                    return hache
+    except (OSError, IndexError, UnicodeDecodeError):
+        pass
+    return INCONNU
+
+
+def commit_assistant() -> str:
+    """The assistant's commit. ITURI_COMMIT_ASSISTANT gives it when the skill runs from a copy (evaluation sessions)."""
+    donne = " ".join(os.environ.get("ITURI_COMMIT_ASSISTANT", "").split())[:80]
+    return donne or commit_git(RACINE)
+
+
 def lire_limites(chemin: Path = CHEMIN_LIMITES) -> dict[str, int]:
     """The small-count rule (provisional, see limites.json). A missing or invalid file stops the tool: never unmasked."""
     try:
@@ -247,6 +285,25 @@ class Donnees:
     def source(self) -> dict[str, Any]:
         s = self.catalogue["source"]
         return {"fichier": s["fichier"], "sha256": s["sha256"], "synthetique": self.catalogue["synthetique"]}
+
+    @property
+    def provenance(self) -> dict[str, Any]:
+        """Where a result comes from: data mode, export (date, revision, pipeline commit, weeks covered) and assistant
+        commit. Names, dates and versions only, never a value of the tables."""
+        export = self.catalogue.get("export")
+        if isinstance(export, dict):
+            infos_export = {"date": str(export.get("date", INCONNU)), "revision": export.get("revision", INCONNU),
+                            "commit_pipeline": str(export.get("commit_pipeline", INCONNU))}
+        else:
+            infos_export = {"date": INCONNU, "revision": INCONNU, "commit_pipeline": INCONNU,
+                            "note": "Export antérieur à la provenance : relancer export/exporter.R."}
+        fin = self.origine + dt.timedelta(days=7 * self.semaine_max - 1)
+        return {
+            "donnees": "synthetiques" if self.catalogue["synthetique"] is True else "reelles",
+            "export": {**infos_export, "semaines": f"S1 à S{self.semaine_max}",
+                       "du": self.origine.isoformat(), "au": fin.isoformat()},
+            "assistant": {"commit": commit_assistant()},
+        }
 
     def date(self, semaine: int) -> str:
         return (self.origine + dt.timedelta(days=7 * (semaine - 1))).isoformat()
@@ -518,7 +575,7 @@ def catalogue(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         zones = [z for z in zones if cible in normaliser(z["nom"])]
         maladies = [m for m in maladies if cible in normaliser(m["nom"]) or cible in normaliser(m["code"])]
     return {
-        "ok": True, "outil": "catalogue", "source": d.source,
+        "ok": True, "outil": "catalogue", "source": d.source, "provenance": d.provenance,
         "semaines": {"de": 1, "a": d.semaine_max},
         "semaine_declaration_ebola": d.catalogue["semaine_declaration"],
         "seuils_alerte": d.catalogue["seuils_alerte"],
@@ -530,7 +587,8 @@ def reponse(d: Donnees, outil: str, filtres: dict[str, Any], lignes: list[dict[s
             avertissements: list[str], resume: dict[str, Any] | None = None) -> dict[str, Any]:
     if len(lignes) > MAX_LIGNES:
         raise Erreur(f"Résultat trop large ({len(lignes)} lignes, limite {MAX_LIGNES}) : réduire la période ou le nombre de zones.")
-    charge = {"outil": outil, "filtres": filtres, "source": d.source, "regle_masquage": regle_masquage(d.seuil_deces),
+    charge = {"outil": outil, "filtres": filtres, "source": d.source, "provenance": d.provenance,
+              "regle_masquage": regle_masquage(d.seuil_deces),
               "avertissements": avertissements, "resume": resume, "lignes": lignes}
     # Same request on the same base gives the same identifier.
     identifiant = identifiant_de(charge)
@@ -591,7 +649,8 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     sortie.mkdir(parents=True, exist_ok=True)
     fichiers = []
     bandeau = "DONNÉES SYNTHÉTIQUES : aucune valeur n'est réelle." if d.source["synthetique"] else "DONNÉES RÉELLES : à vérifier par une personne, ne pas diffuser sans validation."
-    md = [f"# {titre}", "", f"**{bandeau}**", ""]
+    provenance = d.provenance
+    md = [f"# {titre}", "", f"**{bandeau}**", "", "Provenance :", ""] + lignes_provenance(provenance) + [""]
     for identifiant, r in resultats:
         csv_nom = f"{base}-{identifiant}.csv"
         if r["lignes"]:
@@ -603,7 +662,11 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
             fichiers.append(str(sortie / csv_nom))
         md += [f"## Résultat {identifiant}", "", f"- Outil : {r['outil']}",
                f"- Filtres : `{json.dumps(r['filtres'], ensure_ascii=False)}`",
-               f"- Source : {r['source']['fichier']} (empreinte {r['source']['sha256'][:12]})", ""]
+               f"- Source : {r['source']['fichier']} (empreinte {r['source']['sha256'][:12]})"]
+        md += [f"- {x}" for x in periode_du_resultat(r["filtres"])]
+        if r.get("provenance", provenance) != provenance:
+            md += ["- Provenance au moment du résultat :"] + [f"  {x}" for x in lignes_provenance(r.get("provenance") or {})]
+        md += [""]
         if r["avertissements"]:
             md += ["À lire avec ces réserves :", ""] + [f"- {x}" for x in r["avertissements"]] + [""]
         if r["lignes"]:
@@ -611,7 +674,34 @@ def publier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
     md_chemin = sortie / f"{base}.md"
     md_chemin.write_text("\n".join(md), encoding="utf-8")
     fichiers.insert(0, str(md_chemin))
-    return {"ok": True, "outil": "publier", "fichiers": fichiers, "source": d.source}
+    return {"ok": True, "outil": "publier", "fichiers": fichiers, "source": d.source, "provenance": provenance}
+
+
+def court(valeur: Any) -> str:
+    """A commit or fingerprint shortened to 12 characters (what the figure check ignores); other values as they are."""
+    texte = str(valeur)
+    return texte[:12] if re.fullmatch(r"[0-9a-f]{40,64}", texte) else texte
+
+
+def lignes_provenance(p: dict[str, Any]) -> list[str]:
+    """Provenance for a publication: names, dates and versions only."""
+    if not p:
+        return ["- Provenance non enregistrée avec ce résultat."]
+    e, a = p.get("export", {}), p.get("assistant", {})
+    lignes = [f"- Données : {p.get('donnees', INCONNU)}",
+              f"- Export : {e.get('date', INCONNU)}, révision {e.get('revision', INCONNU)}, commit du pipeline "
+              f"{court(e.get('commit_pipeline', INCONNU))}, semaines {e.get('semaines', INCONNU)} "
+              f"(du {e.get('du', INCONNU)} au {e.get('au', INCONNU)})",
+              f"- Assistant : commit {court(a.get('commit', INCONNU))}"]
+    return lignes + ([f"- Note : {e['note']}"] if e.get("note") else [])
+
+
+def periode_du_resultat(filtres: dict[str, Any]) -> list[str]:
+    if "de" in filtres and "a" in filtres:
+        return [f"Période : S{filtres['de']} à S{filtres['a']}"]
+    if "semaine" in filtres:
+        return [f"Semaine : S{filtres['semaine']}"]
+    return []
 
 
 # Check of the figures of an answer, adapted from the grounding check of the WFP Chad data assistant
@@ -960,7 +1050,7 @@ def verifier(d: Donnees, a: argparse.Namespace) -> dict[str, Any]:
         raise Erreur("Le texte à vérifier est vide : passer la réponse complète avec --texte.")
     resultats = charger_resultats(d, a.ids)
     return {
-        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source,
+        "ok": True, "outil": "verifier", "ids": [i for i, _ in resultats], "source": d.source, "provenance": d.provenance,
         **verifier_chiffres(a.texte, [r for _, r in resultats], a.question or ""),
         "note": "Chiffre trouvé ne veut pas dire chiffre juste : il peut l'être par hasard ou être mal placé. "
                 "Un pourcentage n'est comparé qu'aux fractions, un nombre suivi de décès, cas, ménages, personnes, "

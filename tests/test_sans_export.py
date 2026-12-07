@@ -62,6 +62,7 @@ def ecrire_mini_export(dossier: Path, obs: list[tuple] | None = None, zones: lis
                      {"code": "IRA", "nom": "Infections respiratoires aiguës", "lignes_dans_la_base": True}],
         "seuils_alerte": {"rougeole": "Seuil inventé", "meningite": "Seuil inventé"},
         "tables": ["observations", "rapportage", "ruptures", "positivite", "evolutions", "alertes", "journal", "conflits"],
+        "export": {"date": "2026-01-19T08:00:00Z", "commit_pipeline": "unknown", "revision": 1},
     }
     (dossier / "catalogue.json").write_text(json.dumps(catalogue, ensure_ascii=False), encoding="utf-8")
     pop = {c: p for c, _, p in zones}
@@ -516,6 +517,126 @@ class TotauxSansValeurMasquee(unittest.TestCase):
         self.assertEqual(f([(None, True), (7.0, False), (None, True)], 5),
                          {"deces": None, "deces_min": 9.0, "deces_max": 15.0, "deces_cellules_masquees": 2})
         self.assertEqual(f([(None, True)], 3, "cumul_deces")["cumul_deces_max"], 2)
+
+
+class Provenance(MiniExport):
+    """Every result, publication and check says where it comes from: data mode, export, assistant commit."""
+
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ancien = os.environ.get("ITURI_COMMIT_ASSISTANT")
+        os.environ["ITURI_COMMIT_ASSISTANT"] = self.COMMIT
+
+    def tearDown(self) -> None:
+        if self.ancien is None:
+            os.environ.pop("ITURI_COMMIT_ASSISTANT", None)
+        else:
+            os.environ["ITURI_COMMIT_ASSISTANT"] = self.ancien
+        super().tearDown()
+
+    def test_provenance_dans_chaque_resultat(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "1", "--a", "2")
+        p = r["provenance"]
+        self.assertEqual(p["donnees"], "synthetiques")
+        self.assertEqual(p["export"]["date"], "2026-01-19T08:00:00Z")
+        self.assertEqual((p["export"]["revision"], p["export"]["commit_pipeline"]), (1, "unknown"))
+        self.assertEqual((p["export"]["semaines"], p["export"]["du"], p["export"]["au"]), ("S1 à S2", "2026-01-05", "2026-01-18"))
+        self.assertEqual(p["assistant"]["commit"], self.COMMIT)
+        stocke = json.loads((self.travail / "donnees" / "resultats" / f"{r['resultat_id']}.json").read_text(encoding="utf-8"))
+        self.assertEqual(stocke["provenance"], p, "The stored result keeps its provenance, under its identifier.")
+        for commande in (("catalogue",), ("situation",), ("qualite",), ("classement", "--maladie", "IRA", "--top", "2")):
+            self.assertEqual(self.ok(*commande)["provenance"], p, commande)
+        v = self.ok("verifier", "--ids", r["resultat_id"], "--texte", "300 cas en S1.")
+        self.assertEqual(v["provenance"], p)
+
+    def test_provenance_publiee(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "1", "--a", "2")
+        s = self.ok("situation", "--semaine", "2")
+        pub = self.ok("publier", "--ids", r["resultat_id"], s["resultat_id"], "--titre", "IRA")
+        self.assertEqual(pub["provenance"]["assistant"]["commit"], self.COMMIT)
+        md = Path(pub["fichiers"][0]).read_text(encoding="utf-8")
+        for attendu in ("Provenance :", "- Données : synthetiques", "révision 1", "commit du pipeline unknown",
+                        "semaines S1 à S2 (du 2026-01-05 au 2026-01-18)", f"- Assistant : commit {self.COMMIT[:12]}",
+                        "- Période : S1 à S2", "- Semaine : S2"):
+            self.assertIn(attendu, md)
+        self.assertNotIn(self.COMMIT, md, "Commits are shortened to 12 characters.")
+        self.assertNotIn("Provenance au moment du résultat", md)
+
+    def test_resultat_d_un_autre_commit_signale_a_la_publication(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "1", "--a", "2")
+        os.environ["ITURI_COMMIT_ASSISTANT"] = "fedcba9876543210fedcba9876543210fedcba98"
+        md = Path(self.ok("publier", "--ids", r["resultat_id"], "--titre", "IRA")["fichiers"][0]).read_text(encoding="utf-8")
+        self.assertIn("Provenance au moment du résultat", md)
+        self.assertIn("commit 0123456789ab", md)
+        self.assertIn("commit fedcba987654", md)
+
+    def test_export_sans_provenance(self) -> None:
+        chemin = self.donnees / "catalogue.json"
+        catalogue = json.loads(chemin.read_text(encoding="utf-8"))
+        del catalogue["export"]
+        chemin.write_text(json.dumps(catalogue, ensure_ascii=False), encoding="utf-8")
+        p = self.ok("serie", "--maladie", "IRA")["provenance"]
+        self.assertEqual((p["export"]["date"], p["export"]["revision"], p["export"]["commit_pipeline"]),
+                         ("unknown", "unknown", "unknown"))
+        self.assertIn("exporter.R", p["export"]["note"])
+
+    def test_la_provenance_ne_gene_pas_la_verification(self) -> None:
+        r = self.ok("serie", "--maladie", "IRA", "--de", "1", "--a", "2")
+        texte = (f"300 cas en S1. Export du 2026-01-19T08:00:00Z, révision 1, assistant {self.COMMIT[:12]}, "
+                 "semaines S1 à S2.")
+        v = self.ok("verifier", "--ids", r["resultat_id"], "--texte", texte)
+        self.assertTrue(v["tous_verifies"], v)
+        self.assertEqual(v["chiffres_controles"], 1)
+
+
+class CommitLuSansGit(unittest.TestCase):
+    """The assistant commit is read from the .git files, without running git."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.m = charger_outil()
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.racine = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_branche_tete_detachee_refs_compactees_et_worktree(self) -> None:
+        a, b = "a" * 40, "b" * 40
+        git = self.racine / "depot" / ".git"
+        (git / "refs" / "heads").mkdir(parents=True)
+        (git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (git / "refs" / "heads" / "main").write_text(a + "\n", encoding="utf-8")
+        self.assertEqual(self.m.commit_git(git.parent), a)
+        (git / "refs" / "heads" / "main").unlink()
+        (git / "packed-refs").write_text(f"# pack-refs with: peeled\n{b} refs/heads/main\n", encoding="utf-8")
+        self.assertEqual(self.m.commit_git(git.parent), b)
+        (git / "HEAD").write_text(a + "\n", encoding="utf-8")
+        self.assertEqual(self.m.commit_git(git.parent), a, "Detached HEAD.")
+        # A worktree: .git is a file pointing to .git/worktrees/<name>, whose commondir points back to .git.
+        meta = git / "worktrees" / "wt"
+        meta.mkdir(parents=True)
+        (meta / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (meta / "commondir").write_text("../..\n", encoding="utf-8")
+        wt = self.racine / "wt"
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {meta}\n", encoding="utf-8")
+        self.assertEqual(self.m.commit_git(wt), b)
+
+    def test_inconnu_sans_git(self) -> None:
+        self.assertEqual(self.m.commit_git(self.racine), "unknown")
+        (self.racine / ".git").mkdir()
+        (self.racine / ".git" / "HEAD").write_text("ref: refs/heads/rien\n", encoding="utf-8")
+        self.assertEqual(self.m.commit_git(self.racine), "unknown")
+
+    def test_le_depot_donne_son_commit(self) -> None:
+        commit = self.m.commit_git(RACINE)
+        if (RACINE / ".git").exists():
+            self.assertRegex(commit, "^[0-9a-f]{40}$")
 
 
 class RegleDeMasquageDesResultats(MiniExport):

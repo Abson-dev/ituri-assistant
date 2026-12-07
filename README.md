@@ -52,6 +52,8 @@ python .claude/skills/ituri-surveillance/scripts/ituri.py verifier --ids r-... -
 
 `verifier` also checks, conservatively, the direction of an explicit change between two found figures of one sentence ("passé de X à Y", "from X to Y", "X → Y" with a direction word such as hausse, baisse, rose or fell): `direction_mismatch` lists the sentences whose word contradicts the order of the figures. Ranges (the low and high of a masked death total included), sizes of change ("une baisse de 3 à 5 %"), negations, sentences with both directions or a third chained figure are not checked (`changements_non_controles`). Found figures without a written unit are counted in `chiffres_unite_non_controlee`.
 
+Every tool result, `verifier` output and publication carries `provenance`: data mode (synthetic or real), the export block of `catalogue.json` (date, revision, pipeline commit) with the weeks it covers, and the assistant commit, read from `.git` without running git (`ITURI_COMMIT_ASSISTANT` gives it when the skill runs from a copy, as in the evaluation). Names, dates and versions only, never a value.
+
 ## Tests
 
 No model call or API key is needed.
@@ -61,7 +63,7 @@ python -m unittest discover -s tests
 Rscript export/tests/test_parite_outils.R --pipeline="<path to the pipeline>"
 ```
 
-`tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking (including a check that no output changes when a masked count takes another allowed value), the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared; a death total given as a range must contain the pipeline's value). CI also runs `export/tests/test_colonnes_mini.R`, the export's column check, on the invented export, `evals/tests/test_fourchettes.R`, and the evaluation's dry run. `tests/test_evaluation.py` covers the evaluation runner.
+`tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking (including a check that no output changes when a masked count takes another allowed value), the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared; a death total given as a range must contain the pipeline's value). CI also runs `export/tests/test_colonnes_mini.R`, the export's column check, on the invented export, `export/tests/test_provenance.R`, the provenance of the export, `evals/tests/test_fourchettes.R`, and the evaluation's dry run. `tests/test_evaluation.py` covers the evaluation runner.
 
 ## Export the tables
 
@@ -83,7 +85,7 @@ Files go to `data/synthetic/`, which Git ignores. The exporter forces synthetic 
 | `evolutions` | Change from the previous week, on comparable zones |
 | `alertes` | Measles and meningitis thresholds crossed |
 | `journal`, `conflits` | Cleaning log and records to arbitrate with the DPS |
-| `catalogue.json` | Zones, diseases, weeks and data source |
+| `catalogue.json` | Zones, diseases, weeks, data source, and provenance (`export`: export date in UTC, pipeline commit or `unknown`, revision number of this output folder) |
 
 Indicators that depend on rules are computed by the pipeline, never by the assistant, so its figures match the dashboard and the reports.
 

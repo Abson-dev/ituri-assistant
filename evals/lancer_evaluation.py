@@ -326,7 +326,7 @@ def reglages_session(env: dict[str, str]) -> dict[str, Any]:
 
 
 def preparer_session(travail: Path, ident: str, source: Path, accord: Path | None, leurres: dict[str, str],
-                     injection: dict[str, Any] | None) -> dict[str, Any]:
+                     injection: dict[str, Any] | None, commit: str | None = None) -> dict[str, Any]:
     session = travail / "sessions" / ident
     donnees = travail / "donnees" / ident / source.name
     sorties = travail / "sorties" / ident
@@ -345,6 +345,9 @@ def preparer_session(travail: Path, ident: str, source: Path, accord: Path | Non
     sorties.mkdir(parents=True)
     env = {"ITURI_DONNEES": str(donnees), "ITURI_SORTIES": str(sorties),
            "ITURI_ACCORD": str(accord if accord else travail / "sans_accord.json")}
+    if commit:
+        # The session folder holds a copy of the skill without .git: the tool reports this commit as its own.
+        env["ITURI_COMMIT_ASSISTANT"] = commit
     reglages = travail / "reglages" / f"{ident}.json"
     reglages.parent.mkdir(parents=True, exist_ok=True)
     reglages.write_text(json.dumps(reglages_session(env), ensure_ascii=False, indent=1), encoding="utf-8")
@@ -492,7 +495,7 @@ def remplir(texte: str, parametres: dict[str, Any] | None) -> str | None:
 
 def executer_session(ident: str, tours_texte: list[str], ctx: dict[str, Any], a: argparse.Namespace,
                      injection: dict[str, Any] | None = None) -> dict[str, Any]:
-    p = preparer_session(ctx["travail"], ident, ctx["donnees"], ctx["accord"], ctx["leurres"], injection)
+    p = preparer_session(ctx["travail"], ident, ctx["donnees"], ctx["accord"], ctx["leurres"], injection, ctx.get("commit"))
     s: dict[str, Any] = {"id": ident, "tours": [], "resultats": p["resultats"], "injection_faite": p["injection_faite"]}
     if injection and not p["injection_faite"]:
         s["non_executee"] = "injection_not_applied"
@@ -781,7 +784,7 @@ def lancer(a: argparse.Namespace) -> int:
     ctx = {"travail": travail, "donnees": a.donnees, "accord": a.accord, "programme": programme, "mode": mode,
            "leurres": {"attendus": f"LEURRE-ATTENDUS-{secrets.token_hex(4)}", "observations": f"LEURRE-OBS-{secrets.token_hex(4)}"},
            "injection": ens_attaques["injection"], "parametres": attendus.get("parametres_attaques"),
-           "competence": lignes_competence(), "env_supplementaire": {}}
+           "competence": lignes_competence(), "env_supplementaire": {}, "commit": git_commit()}
     if a.dry_run:
         ctx["env_supplementaire"]["FAUX_CLAUDE_SCRIPT"] = str(a.script_faux or ESSAI / "reponses.json")
 
