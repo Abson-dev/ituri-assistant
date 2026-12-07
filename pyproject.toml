@@ -1,0 +1,22 @@
+[project]
+name = "ituri-assistant"
+version = "0.1.0"
+description = "Assistant for the Ituri epidemiological surveillance data: a Claude Code skill and a web app over the same engine."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore:The anyio.abc.BlockingPortal alias:DeprecationWarning", "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning"]
+
+[tool.ruff]
+line-length = 200
+# The skill's engine, the R export, the evaluation and their tests predate the lint and keep their own style.
+extend-exclude = ["web/static/vendor", ".claude", "export", "evals", "tests/test_ituri.py", "tests/test_sans_export.py", "tests/test_evaluation.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["SIM108"]
+# Scripts put the repository on sys.path before importing the package.
+per-file-ignores = { "ask.py" = ["E402"], "web/app.py" = ["E402"], "manage_users.py" = ["E402"] }

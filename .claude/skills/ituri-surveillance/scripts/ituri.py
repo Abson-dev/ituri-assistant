@@ -1110,15 +1110,20 @@ def analyseur() -> argparse.ArgumentParser:
     return p
 
 
+def dossier_donnees() -> Path:
+    """The export folder: ITURI_DONNEES, else data/reelles when an agreement file exists, else data/synthetic. An
+    agreement file selects real data; if it is invalid, the tool refuses: it never falls back silently. The web app
+    (ituri_agent) uses this same function."""
+    defaut = RACINE / "data" / ("reelles" if chemin_accord().is_file() else "synthetic")
+    return Path(os.environ.get("ITURI_DONNEES", defaut))
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = analyseur().parse_args()
     try:
-        # An agreement file selects real data. If it is invalid, the tool refuses: it never falls back silently.
-        defaut = RACINE / "data" / ("reelles" if chemin_accord().is_file() else "synthetic")
-        dossier = Path(os.environ.get("ITURI_DONNEES", defaut))
-        resultat = args.fonction(Donnees(dossier), args)
+        resultat = args.fonction(Donnees(dossier_donnees()), args)
     except Erreur as exc:
         print(json.dumps({"ok": False, "erreur": str(exc)}, ensure_ascii=False))
         return 2

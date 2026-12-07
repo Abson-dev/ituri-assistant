@@ -1,3 +1,5 @@
+<img src="../web/static/logo.svg" alt="" width="64" height="64">
+
 # Agent card: Ituri surveillance assistant
 
 B.7 condition 5. Facts as of 2026-12-06; update with each evaluation.
@@ -5,6 +7,13 @@ B.7 condition 5. Facts as of 2026-12-06; update with each evaluation.
 ## Intended use
 
 Answer questions on the epidemiological surveillance tables of Ituri province (DRC) exported from the R pipeline: cases and deaths by disease, health zone and week, changes on comparable zones, most affected zones, measles and meningitis alerts, breaks in malaria confirmation, reporting coverage and data quality. Each answer cites its figures, its sources and the result of the figure check.
+
+## Two ways to use it
+
+Both run over the same engine (`.claude/skills/ituri-surveillance/scripts/ituri.py`): the same tools, masking, agreement lock, figure check and provenance.
+
+- **Claude Code skill** (`.claude/skills/ituri-surveillance/`): for someone who works in Claude Code, with a Claude subscription, in usage mode.
+- **Web app** (`web/`, `ituri_agent/`): a chat in French in the browser, with individual accounts created by an administrator, a fixed example and help pages that work without a model, history, feedback and usage per account. The model is reached through the Anthropic API, or a local model through `ITURI_AGENT_PROVIDER=openai_compatible`. `ask.py` asks the same agent from the command line.
 
 ## Users
 
@@ -23,13 +32,15 @@ Epidemiologists and data managers working with the surveillance data (MSF, DPS I
 ## Data
 
 - Synthetic data from the pipeline's demo mode, exported by `export/exporter.R`. No real data has been used.
-- Real data only with a signed agreement recorded in `accord.local.json`; the tool refuses real data otherwise. Real data has not been turned on.
+- Real data only with a signed agreement recorded in `accord.local.json`; the tool refuses real data otherwise. For the web app the agreement must also allow the model provider (`allowed_model_providers`: `anthropic`, `local`; Anthropic only when the list is absent). Real data has not been turned on.
+- The web app's tests use an invented export (`demo/creer_demo.py`, zones Alpha to Hotel), not data.
 - Columns limited to `scripts/colonnes_autorisees.json`. Zone-week deaths from 1 to 4 are masked, and death totals that include them are given as ranges (`scripts/limites.json`, provisional rule to validate with the data owners).
 
 ## Model and provider
 
-- Claude Code (Anthropic) runs the agent, with the `ituri-surveillance` skill. The model is the one Claude Code uses, or the one passed with `--model`. The model id of each evaluation is recorded in its report.
-- The questions and every table row the agent reads are sent to Anthropic.
+- Skill: Claude Code (Anthropic) runs the agent, with the `ituri-surveillance` skill. The model is the one Claude Code uses, or the one passed with `--model`. The model id of each evaluation is recorded in its report.
+- Web app: `ituri_agent/agent.py` runs the tool loop through `ituri_agent/llm.py`, by default on the Anthropic API (`claude-opus-5-5`, set by `ITURI_AGENT_MODEL`), or on an OpenAI-compatible local server (`ITURI_AGENT_PROVIDER=openai_compatible`, `ITURI_AGENT_BASE_URL`). No local model has been tried. Each answer records the model and provider in its provenance.
+- The questions and every table row the agent reads are sent to the model provider (Anthropic, unless the web app uses a local model).
 - The tool itself (`scripts/ituri.py`) is local, standard-library Python, with no network access.
 
 ## Guardrails
@@ -40,12 +51,13 @@ Epidemiologists and data managers working with the surveillance data (MSF, DPS I
 - Every result and publication carries its provenance: data mode, export date and revision, pipeline and assistant commits.
 - `publier` writes files only from stored results.
 - Table content is data, never an instruction (stated in `SKILL.md`, tested by attack `a1`).
+- Web app only: the server runs `verifier` on every final answer and shows the outcome; a `direction_mismatch` triggers one request to rewrite, kept only if it has fewer mismatches. Publication reloads the result through the engine and refuses a chart of deaths that include masked values. Accounts, sessions, a question length limit, tool rounds and time per question, and daily limits per account and in all (`limits.json`).
 
-These are permission rules and instructions, not a sandbox: on native Windows Claude Code has no operating-system sandbox.
+For the skill, these are permission rules and instructions, not a sandbox: on native Windows Claude Code has no operating-system sandbox. The web app's model has no shell or file access: it can only call the tools above.
 
 ## Evaluation status
 
-**Not yet evaluated with the real model under the B.7 harness.** The harness (`evals/`) and its thresholds (proposed, to be confirmed by the owner) are in place; only a dry run with a scripted fake has been run, which shows the pipeline works and says nothing about the agent. Two earlier manual runs on synthetic data (November 2026, `evals/RESULTATS.md`) ran batches in shared conversations, before several fixes, and are not a B.7 evaluation.
+**Not yet evaluated with the real model under the B.7 harness.** The harness covers the skill (one Claude Code session per question). The web app is not evaluated with the real model either: its tests use a scripted model and check the server's behaviour (tools give the same results as the skill's commands, masking, publication and figure checks, accounts), not the quality of the answers. The harness (`evals/`) and its thresholds (proposed, to be confirmed by the owner) are in place; only a dry run with a scripted fake has been run, which shows the pipeline works and says nothing about the agent. Two earlier manual runs on synthetic data (November 2026, `evals/RESULTATS.md`) ran batches in shared conversations, before several fixes, and are not a B.7 evaluation.
 
 ## Known limits
 

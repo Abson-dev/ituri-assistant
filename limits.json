@@ -1,0 +1,20 @@
+{
+  "_documentation": "Limits of the web app (ituri_agent, web/). The masking threshold of small death counts is not here: it is masquer_deces_sous in .claude/skills/ituri-surveillance/scripts/limites.json, shared with the Claude Code skill.",
+  "max_tool_rounds": 12,
+  "seconds_per_question": 180,
+  "max_rows_shown": 500,
+  "max_series": 8,
+  "max_question_chars": 2000,
+  "max_history_turns": 12,
+  "max_history_chars": 8000,
+  "concurrent_questions": 1,
+  "session_hours": 12,
+  "questions_per_day": 300,
+  "questions_per_day_per_user": 50,
+  "feedback_comment_chars": 1000,
+  "login_attempts_per_minute": 10,
+  "login_failures_before_lock": 5,
+  "lock_minutes": 15,
+  "password_min_chars": 10,
+  "max_chats_per_user": 200
+}

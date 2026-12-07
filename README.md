@@ -1,6 +1,10 @@
+<img src="web/static/logo.svg" alt="" width="64" height="64">
+
 # Ituri Assistant
 
 Question-and-answer agent for the Ituri epidemiological surveillance data. Work in progress, on synthetic data only.
+
+There are two ways to use it, over the same engine (`.claude/skills/ituri-surveillance/scripts/ituri.py`), so the masking, the agreement lock and the figure check are the same code: a **Claude Code skill**, for someone who works in Claude Code with a subscription, and a **web app** in French, with individual accounts, for colleagues who use a browser.
 
 The design is inspired by [eurostat-assistant](https://github.com/ainergy-hub/eurostat-assistant): the model chooses data through limited tools, and the server validates what is published.
 
@@ -11,7 +15,7 @@ The design is inspired by [eurostat-assistant](https://github.com/ainergy-hub/eu
 | 1 | Export tables from the R pipeline | Done |
 | 2 | Read-only tools and a Claude Code skill | Done |
 | 3 | Evaluation | Two manual runs on 30 questions (`evals/RESULTATS.md`); B.7 harness ready, not yet run with the real model (`evals/README.md`) |
-| 4 | Password-protected web app, with the Claude API | To do |
+| 4 | Web app with individual accounts, on the Anthropic API or a local model | Done (`web/`, `ituri_agent/`), tested with a scripted model; not yet evaluated with the real model |
 | 5 | Real data | Lock ready; off until the agreement file is filled in, then a new evaluation |
 
 ## Use the skill
@@ -59,11 +63,67 @@ Every tool result, `verifier` output and publication carries `provenance`: data 
 No model call or API key is needed.
 
 ```
-python -m unittest discover -s tests
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest
+ruff check .
 Rscript export/tests/test_parite_outils.R --pipeline="<path to the pipeline>"
 ```
 
+`tests/test_agent.py`, `tests/test_llm.py`, `tests/test_web.py` and `tests/test_browser.py` cover the web app on the invented export of `demo/creer_demo.py`, with a scripted model: the tools give the same results as the skill's commands; masking, the publication check, the figure check and its rewrite; the provider layer and the agreement; accounts, sessions, limits, chats, feedback, the example and the help pages; and the browser client under its Content-Security-Policy (in Chrome, or Playwright's Chromium; skipped without either). The skill's tool itself still needs nothing but the standard library.
+
 `tests/test_sans_export.py` runs without the R export: it writes a small invented export to a temporary folder and covers the masking (including a check that no output changes when a masked count takes another allowed value), the allowed columns, the conflict values and `verifier`. `tests/test_ituri.py` needs the synthetic export and is skipped without it. The second command compares the tools with the pipeline across diseases, zones and weeks (zone death counts are not compared; a death total given as a range must contain the pipeline's value). CI also runs `export/tests/test_colonnes_mini.R`, the export's column check, on the invented export, `export/tests/test_provenance.R`, the provenance of the export, `evals/tests/test_fourchettes.R`, and the evaluation's dry run. `tests/test_evaluation.py` covers the evaluation runner.
+
+## Use the web app
+
+A chat in the browser, in French, on the model of the WFP Chad data assistant: each answer comes with its table and chart, the cautions of every tool result, the check of its figures, its provenance and a downloadable trace. It runs on this computer; put HTTPS in front of a server that others reach.
+
+```
+pip install -r requirements.txt
+python demo/creer_demo.py                       # an invented export in data/demo, without R (or run the export below)
+set ITURI_DONNEES=data\demo                     # PowerShell: $env:ITURI_DONNEES = "data\demo"
+python manage_users.py add you@example.org --name "Your Name" --admin
+set ANTHROPIC_API_KEY=...                       # optional: the example and the help pages work without it
+python web/app.py                               # http://127.0.0.1:8030
+```
+
+`run_web.bat` does the same on Windows: without the synthetic export of the pipeline, it writes and uses the demo export, asks for the first account, and opens the browser. With the synthetic export in `data/synthetic/`, leave `ITURI_DONNEES` unset. The demo (zones Alpha to Hotel, invented figures) only shows how the app works.
+
+What the web app adds to the skill:
+
+- **The same engine.** `ituri_agent/tools.py` wraps the engine's commands (`catalogue`, `situation`, `serie`, `classement`, `qualite`, `verifier`). The agent's instructions are `ituri_agent/system_prompt.md` followed by the "Forme de la réponse" and "Règles d'interprétation" sections of `SKILL.md`, read from it, so the answer rules stay in one place.
+- **The figure check is enforced.** The server runs the engine's `verifier` on every final answer, against the results of the question, and shows its outcome under the answer. If a stated change contradicts its figures (`direction_mismatch`), the model is asked once to rewrite the answer, and the rewrite is kept only if it has fewer contradictions.
+- **The publication check.** The model only names a result, columns and a chart type. The server reloads the result through the engine (unchanged, same export, same masking rule), refuses a chart the data cannot support, and refuses any chart of deaths that include masked values. The cautions of every result are shown whatever the model writes.
+- **A fixed example without a key** ("Voir un exemple"): the zones that notified the most cases of a disease over the last four weeks, written by the server from the engine's `classement`, with death totals given as ranges where they include masked values.
+- **Help pages**: "Comment ça marche" and "Zones et données" (zones, diseases, weeks, tools, what is masked and why, limits).
+- A caution box on the home page, the history of conversations per account, an opinion (thumbs up or down, optional comment) on each answer, and the number of questions asked today.
+- `python ask.py "question"` asks the same agent from the command line, without accounts; `python ask.py --exemple` prints the fixed example.
+
+### Accounts
+
+Nobody signs up: the administrator creates every account on the computer that runs the app, and the app refuses to start without an active account.
+
+```
+python manage_users.py add someone@example.org --name "First Last" [--admin]   # temporary password typed twice, never shown
+python manage_users.py list
+python manage_users.py reset-password | disable | enable | remove someone@example.org
+python manage_users.py audit                                                   # sign-ins, failures, changes
+```
+
+Give the temporary password by a separate channel; it must be changed at the first sign-in. Passwords are hashed (scrypt); sessions are random tokens, stored hashed, in an httponly, samesite=strict cookie (`ITURI_AGENT_SECURE_COOKIE=true` adds `secure` behind HTTPS). An account is locked for some minutes after repeated failures. Accounts, chats, daily counts, feedback (`feedback.jsonl`) and the security log live in `ITURI_AGENT_STATE`, by default `%LOCALAPPDATA%\ituri-assistant` on Windows (`~/.ituri-assistant` elsewhere), never in the repository: chats quote figures by zone. Limits per question, per day and per account are in `limits.json` (the masking threshold stays in the skill's `limites.json`).
+
+### Model provider
+
+The web app reaches the model through `ituri_agent/llm.py`, the provider layer of the MDO Niger assistant:
+
+| Variable | Meaning |
+|---|---|
+| `ITURI_AGENT_PROVIDER` | `anthropic` (default) or `openai_compatible` (a local server such as Ollama, llama.cpp server or vLLM) |
+| `ITURI_AGENT_MODEL` | model id; default `claude-opus-5-5` for Anthropic, required otherwise |
+| `ITURI_AGENT_BASE_URL` | server address, required for `openai_compatible` (for example `http://127.0.0.1:11434/v1`) |
+| `ITURI_AGENT_API_KEY_ENV` | name of the variable that holds the key (default `ANTHROPIC_API_KEY`; none for a local server) |
+| `ITURI_AGENT_TIMEOUT`, `ITURI_AGENT_EFFORT` | seconds per request; effort (Anthropic only) |
+
+No local model has been tested: answer quality with one is unknown until it is evaluated. With real data, the agreement must also allow the provider: `allowed_model_providers` in `accord.local.json` lists `"anthropic"` and/or `"local"` (a model served on this computer, or on a host listed in `local_model_hosts`). An agreement without the list allows Anthropic only. The app refuses to start, and the agent to answer, on real data with a provider the agreement does not allow.
 
 ## Export the tables
 
@@ -103,7 +163,7 @@ The dry run uses a scripted fake of Claude Code on the invented export of the te
 ## Data rules
 
 - No real data in this repository, and none sent to a model without written agreement from MSF and the DPS.
-- Real data stays on this computer's disk, but a Claude subscription runs the model at Anthropic: the questions and every row the agent reads are sent there.
+- Real data stays on this computer's disk, but the model runs at Anthropic (a Claude subscription for the skill, the API for the web app) unless the web app uses a local model: the questions and every row the agent reads are sent there.
 - To turn real data on, copy `accord.local.example.json` to `accord.local.json`, fill it in, and run `Rscript export/exporter.R --pipeline="<path>" --reelles`. Git ignores that file. It must name the signed agreement: its `reference` and `empreinte_document_signe`, the SHA-256 of the signed document (`certutil -hashfile accord.pdf SHA256` on Windows); with `chemin_document_signe`, the tool also checks the copy against it. The tools refuse real data if the file is missing, incomplete or expired, and they never fall back silently to synthetic data. Delete the file to turn real data off.
 - When the agreement ends or is withdrawn, run `python export/purger.py`: it deletes the real export (`data/reelles/`) and the stored results (`data/resultats/`). Published files in `outputs/` are not touched: delete or archive them as the agreement requires. In usage mode the agent cannot run this script.
 - The impact analysis, marked as not for release, is out of scope for now.
