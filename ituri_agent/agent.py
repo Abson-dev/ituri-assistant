@@ -4,8 +4,8 @@ The model is reached through the provider layer (llm.py): the Anthropic API by d
 such as a local model. The tool loop is written here, with the same limits for every provider: at most max_tool_rounds
 replies from the model per question, seconds_per_question in all (limits.json).
 
-The instructions are system_prompt.md followed by the sections "Forme de la réponse" and "Règles d'interprétation" of
-the skill's SKILL.md, read from it, so the skill and the web app give the same answer rules. Once the model has
+The instructions are system_prompt.md followed by the sections "Forme de la réponse", "Documents de référence" and
+"Règles d'interprétation" of the skill's SKILL.md, read from it, so the skill and the web app give the same answer rules. Once the model has
 answered, the server checks the answer's figures with the engine's verifier, on the stored results of the question; if
 a stated change contradicts its figures, the model is asked once to rewrite the answer. The check is shown under the
 answer whatever the model wrote.
@@ -26,7 +26,7 @@ SETTINGS = llm.settings_from_env(tools.LIMITS["seconds_per_question"])
 PROVIDER = SETTINGS.provider
 MODEL = SETTINGS.model
 SKILL = REPO / ".claude" / "skills" / "ituri-surveillance" / "SKILL.md"
-SECTIONS_DU_SKILL = ("Forme de la réponse", "Règles d'interprétation")
+SECTIONS_DU_SKILL = ("Forme de la réponse", "Documents de référence", "Règles d'interprétation")
 MAX_TOKENS = 16000
 # Sent once to the model when the check of its answer finds a stated change that its figures contradict.
 CORRIGER = ("Le contrôle automatique de ta réponse a trouvé un sens contredit par les chiffres : {phrases} Réécris toute ta "
