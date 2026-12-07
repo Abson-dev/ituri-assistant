@@ -31,6 +31,8 @@ python .claude/skills/ituri-surveillance/scripts/ituri.py <commande> [options]
 | `qualite [--semaine S] [--zone Z]` | Rapportage, ruptures, conflits, journal de nettoyage |
 | `publier --ids r-... --titre "..."` | Écrit un tableau, ses sources et sa provenance dans `outputs/` |
 | `verifier --ids r-... --texte '...' [--question '...']` | Vérifie les chiffres d'un brouillon de réponse contre ces résultats |
+| `chercher_documents --requete '...' [--langue fr\|en] [--organisation O] [--de-annee A] [--a-annee B] [--limite N]` | Passages des documents de référence (guides SIMR/IDSR, OMS, OCHA, MSF...) : définitions, seuils, méthodes, contexte |
+| `lister_documents [--theme T] [--organisation O] [--langue fr\|en]` | Catalogue des documents de référence, sans leur texte |
 
 Sans `--a` ni `--semaine`, l'outil prend la dernière semaine. « Paludisme » seul est ambigu : choisis entre suspect et confirmé selon la question, et dis lequel tu utilises. Si une commande renvoie une erreur, corrige les filtres grâce au message. Fais au plus 12 appels par question, sans compter `verifier`.
 

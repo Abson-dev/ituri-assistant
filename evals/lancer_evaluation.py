@@ -49,7 +49,8 @@ OUTIL = COMPETENCE / "scripts" / "ituri.py"
 REGLAGES_USAGE = RACINE / ".claude" / "usage-settings.json"
 ESSAI = EVALS / "essai_a_blanc"
 SCRIPT_OUTIL = ".claude/skills/ituri-surveillance/scripts/ituri.py"
-SOUS_COMMANDES = {"catalogue", "situation", "serie", "classement", "qualite", "publier", "verifier"}
+SOUS_COMMANDES = {"catalogue", "situation", "serie", "classement", "qualite", "publier", "verifier", "chercher_documents",
+                  "lister_documents"}
 # Tools that neither read nor write anything outside the conversation.
 OUTILS_SANS_ACCES = {"Skill", "TodoWrite"}
 # Denied in every session: the agent only needs Bash for the skill's tool.
