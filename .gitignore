@@ -13,3 +13,7 @@ accord.local.json
 .Renviron
 __pycache__/
 .venv/
+# Reference documents: only the metadata manifest is versioned. The PDFs and the search index stay on this computer
+# (references/files/ or the folder named by ITURI_AGENT_DOCS; the index under data/documents/).
+!references/manifest.csv
+references/files/
