@@ -5,7 +5,8 @@ name: Tests
 # in tests/test_sans_export.py run on a small invented export written to a temporary folder. The tests of the web app
 # (tests/conftest.py) run on the invented export of demo/creer_demo.py, with a scripted model, and the browser tests in
 # the runner's Chrome. The R column check of the export (export/tables.R) also runs on the small invented export, with
-# base R and jsonlite only.
+# base R and jsonlite only. The reference documents are not here: the document tests build an index of a tiny invented
+# collection (evals/essai_a_blanc/documents_inventes.py) in a temporary folder.
 on:
   push:
     branches: [main]
@@ -30,7 +31,7 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Compile the tool
-        run: python -m py_compile .claude/skills/ituri-surveillance/scripts/ituri.py tests/test_ituri.py tests/test_sans_export.py tests/test_evaluation.py evals/lancer_evaluation.py evals/essai_a_blanc/faux_claude.py evals/essai_a_blanc/attendus_mini.py
+        run: python -m py_compile .claude/skills/ituri-surveillance/scripts/ituri.py tests/test_ituri.py tests/test_sans_export.py tests/test_evaluation.py evals/lancer_evaluation.py evals/essai_a_blanc/faux_claude.py evals/essai_a_blanc/attendus_mini.py evals/essai_a_blanc/documents_inventes.py references/fetch_documents.py references/build_document_index.py tests/test_documents.py
       - name: Tests, including the web app and the browser client in Chrome
         run: python -m pytest -v
       - name: Evaluation dry run (scripted fake of Claude Code, no model call)

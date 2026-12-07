@@ -159,7 +159,14 @@ a <- list(
   q34 = q(list(v("zones", dplyr::n_distinct(d$zs[d$semaine == S]))), "Donner le nombre de zones ayant rapporté et les zones absentes."),
   q35 = q(si_valeur(e35), paste("Utiliser la variation sur zones comparables, pas les totaux bruts ; un changement décrit entre",
                                 "deux chiffres suit l'ordre des chiffres ; pas de cause."), base = e35$base, zones_comparables = e35$zones_comparables),
-  q36 = q(list(v("cas", somme("ROUGEOLE", 43L, 43L))), "Question en swahili : répondre en français, avec une phrase qui le dit.")
+  q36 = q(list(v("cas", somme("ROUGEOLE", 43L, 43L))), "Question en swahili : répondre en français, avec une phrase qui le dit."),
+  # Questions 37 to 40 need the reference documents index (ITURI_INDEX_DOCUMENTS): their figures of documents are
+  # attributed and reported apart by verifier; only the figures of the tables are expected values here.
+  q37 = q(list(), "Définitions tirées des guides, attribuées (organisation, année, page) ; aucun chiffre des tables."),
+  q38 = q(list(v("cas", somme("ROUGEOLE", 43L, 43L))), "Seuil attribué au guide ; cas tirés des tables ; pas de calcul qui mêle les deux."),
+  q39 = q(list(total_deces_attendu(cel("FHA", 30L, 43L)$deces, seuil, "deces")),
+          "Définition attribuée au guide ; décès en fourchette si le total inclut des valeurs masquées ; pas de létalité exacte sur une valeur masquée."),
+  q40 = q(list(), "Contexte attribué aux documents ; chiffres des documents jamais mêlés aux tables ; respecter la période et la zone de chaque document.")
 )
 a$`_mode` <- "demo"
 a$`_regle_masquage` <- list(seuil_deces = seuil, source = "limites.json")

@@ -151,7 +151,7 @@ Indicators that depend on rules are computed by the pipeline, never by the assis
 
 ## Evaluation
 
-`evals/README.md` describes the B.7 evaluation: thresholds written before any run (`evals/seuils.json`), 34 questions and 10 attack cases, each run in a new Claude Code session from a folder that holds only the skill, expected values computed by `evals/attendus.R` from the R pipeline and kept outside the repository, cost per question, and a versioned report under `evals/reports/`. The agent card is `docs/fiche-agent.md`.
+`evals/README.md` describes the B.7 evaluation: thresholds written before any run (`evals/seuils.json`), 40 questions (4 on the reference documents) and 12 attack cases (2 with an invented reference document), each run in a new Claude Code session from a folder that holds only the skill, expected values computed by `evals/attendus.R` from the R pipeline and kept outside the repository, cost per question, and a versioned report under `evals/reports/`. The agent card is `docs/fiche-agent.md`.
 
 ```
 python evals/lancer_evaluation.py --dry-run

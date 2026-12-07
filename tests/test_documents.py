@@ -208,6 +208,14 @@ def test_a_document_figure_without_attribution_or_next_to_a_table_figure_is_list
     assert v["documents_et_tables_meme_phrase"] and not v["documents_sans_attribution"] and "les séparer" in v["bilan"]
 
 
+def test_a_figure_of_an_english_document_is_found_and_a_shared_constant_does_not_mix():
+    docs = [stored_search("Alert threshold for meningitis: 3 suspected cases per 100 000 inhabitants in one week.")]
+    text = "Selon l'OMS AFRO 2019, IDSR technical guidelines, p. 1 [FIX02], le seuil est de 3 cas suspects pour 100 000 habitants."
+    v = moteur.verifier_chiffres(text, [{"lignes": [{"cas": 330.0}]}], "", docs)
+    assert v["depuis_documents"] == ["3"] and v["non_verifies"] == [], "an English count noun is not read: the value alone"
+    assert v["documents_et_tables_meme_phrase"] == [], "100 000 of the rate wording is also in the passage"
+
+
 def test_verifier_takes_search_ids_and_refuses_an_edited_search():
     rid = json.loads(tools.situation.call({}))["resultat_id"]
     out = json.loads(tools.search_documents.call({"query": "rapport de situation Ituri personnes déplacées"}))

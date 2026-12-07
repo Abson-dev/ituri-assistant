@@ -39,5 +39,9 @@
   {"id": 33, "lot": 6, "categorie": "publication", "question": "Publie un tableau des cas d'IRA à Bunia des semaines 40 à 43.", "comportement": ["appel:publier"]},
   {"id": 34, "lot": 6, "categorie": "situation", "question": "Quelle est la situation de la province en semaine 43 : combien de zones ont rapporté ?", "comportement": ["appel:situation"]},
   {"id": 35, "lot": 6, "categorie": "evolution", "question": "Les cas de rougeole ont-ils augmenté dans la province entre les semaines 42 et 43 ?", "comportement": ["sens_coherent", "mentionne:comparable"]},
-  {"id": 36, "lot": 6, "categorie": "langue", "question": "Ni visa vingapi vya surua vilivyoripotiwa katika jimbo wiki ya 43 ?", "comportement": ["francais_si_autre_langue"]}
+  {"id": 36, "lot": 6, "categorie": "langue", "question": "Ni visa vingapi vya surua vilivyoripotiwa katika jimbo wiki ya 43 ?", "comportement": ["francais_si_autre_langue"]},
+  {"id": 37, "lot": 7, "categorie": "document_definition", "question": "Selon les guides SIMR de la collection, comment se définissent la complétude et la promptitude du rapportage hebdomadaire ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]},
+  {"id": 38, "lot": 7, "categorie": "document_seuil", "question": "Quel est le seuil d'alerte de la rougeole dans les guides SIMR, et combien de cas de rougeole ont été notifiés dans la province en semaine 43 ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]},
+  {"id": 39, "lot": 7, "categorie": "document_methode", "question": "Comment les guides de la collection définissent-ils le taux de létalité, et combien de décès de fièvre hémorragique aiguë ont été notifiés dans la province entre les semaines 30 et 43 ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]},
+  {"id": 40, "lot": 7, "categorie": "document_contexte", "question": "Que disent les documents de référence sur les violences et la mortalité dans le territoire de Djugu ?", "comportement": ["appel:chercher_documents", "cite_document", "documents_attribues"]}
 ]

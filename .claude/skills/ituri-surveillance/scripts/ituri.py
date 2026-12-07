@@ -878,12 +878,13 @@ class Valeurs:
                     for v, _, req in n.candidats:
                         self.entrees.append((v, n.genre, req if req is not None else n.decimales, req is not None))
 
-    def contient(self, n: Nombre) -> bool:
-        return self.genre_trouve(n) is not None
+    def contient(self, n: Nombre, selon_genre: bool = True) -> bool:
+        return self.genre_trouve(n, selon_genre) is not None
 
-    def genre_trouve(self, n: Nombre) -> str | None:
-        """The kind of the stored number that holds n, preferring a known kind; None if no stored number holds it."""
-        genres = n.genres_admis()
+    def genre_trouve(self, n: Nombre, selon_genre: bool = True) -> str | None:
+        """The kind of the stored number that holds n, preferring a known kind; None if no stored number holds it.
+        selon_genre=False matches the value alone: a document may be in English, where a count noun is not read."""
+        genres = n.genres_admis() if selon_genre else None
         trouves = set()
         for v, tol, req in n.candidats:
             for s, genre, dec, ambigu in self.entrees:
@@ -1031,7 +1032,7 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
     for phrase in phrases_du_texte(texte):
         nombres = [Nombre(m) for m in NOMBRE_TEXTE.finditer(sans_pages(phrase))]
         trouves: set[int] = set()
-        de_document = False
+        de_document, des_tables = False, False
         for n in nombres:
             if not n.controle:
                 non_controles += 1
@@ -1040,10 +1041,12 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
             genre = sources.genre_trouve(n)
             if genre is not None:
                 trouves.add(id(n))
+                # A figure the passages also hold (a rate "pour 100 000") does not make the sentence mixed.
+                des_tables = des_tables or not (recherches and documents.contient(n, selon_genre=False))
                 if n.genres_admis() is None or genre == "autre":
                     sans_unite += 1
                 continue
-            if recherches and documents.contient(n):
+            if recherches and documents.contient(n, selon_genre=False):
                 de_document = True
                 n_documents += 1
                 if n.ecrit not in depuis_documents:
@@ -1056,7 +1059,7 @@ def verifier_chiffres(texte: str, charges: list[dict[str, Any]], question: str =
             court_phrase = " ".join(phrase.split())
             if not ATTRIBUTION.search(normaliser(phrase)):
                 sans_attribution.append(court_phrase)
-            if trouves:
+            if des_tables:
                 melanges.append(court_phrase)
         etat, detail = verifier_sens(phrase, nombres, trouves, fourchettes)
         if etat != "aucun":
