@@ -40,7 +40,8 @@
         for (; i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i]); i++) { const li = el("li"); inline(li, lines[i].replace(/^\s*([-*]|\d+\.)\s+/, "")); list.append(li); }
         container.append(list); continue;
       }
-      const p = el("p");
+      // The closing sources line (file, fingerprint, result id) is for checking, not reading: set apart, in small type.
+      const p = el("p", /^Sources?\s*:/.test(l) ? "answer-sources" : "");
       inline(p, l);
       container.append(p); i++;
     }
@@ -518,7 +519,8 @@
   function start(status) {
     show("app");
     limits = status.limits || limits;
-    $("who").textContent = `${status.user.name} · ${status.user.email}`;
+    // Name and email on two lines: a long address is cut at the end of its own line, not the name.
+    $("who").replaceChildren(el("span", "who-name", status.user.name), el("span", "who-email", status.user.email));
     const banner = $("banner");
     const notes = [];
     const data = status.data;
