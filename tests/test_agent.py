@@ -242,3 +242,14 @@ def test_cited_documents_by_year_and_page():
     call(tools.search_documents, query="létalité")
     assert {d["id"] for d in tools.cited_documents("Selon WHO AFRO 2019, p. 2, the case fatality rate is deaths over cases.")} == {"FIX02"}
     assert tools.cited_documents("Selon un guide de 2018, p. 2.") == []
+
+
+def test_the_whole_request_is_cached_and_thinking_blocks_are_bound():
+    """The tool loop's earlier rounds are read from the cache, and a thinking block the API cannot match to the
+    conversation (one the fallback model wrote) is dropped instead of failing the request."""
+    bot = agent([])
+    bot.ask("q")
+    kw = bot.client.calls[0]
+    assert kw["cache_control"] == {"type": "ephemeral"}
+    assert kw["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert kw["betas"] == ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"]
