@@ -8,3 +8,5 @@ httpx==0.29.0
 # Text extraction of the reference documents by references/build_document_index.py (pure Python). The engine reads the
 # index with the standard library only.
 pypdf==7.3.0
+# The MCP server (mcp_server.py).
+mcp==2.4.0

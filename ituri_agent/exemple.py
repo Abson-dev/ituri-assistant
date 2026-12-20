@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import tools
 from .agent import provenance, verify
 from .moteur_skill import moteur
+from .suivis import de_la_maladie
 
 MALADIE = "IRA"
 SEMAINES = 4
@@ -34,13 +35,6 @@ def _maladie(d) -> str:
     if not totaux:
         raise moteur.Erreur("Aucune ligne dans les dernières semaines de l'export : pas d'exemple possible.")
     return max(sorted(totaux), key=lambda m: totaux[m])
-
-
-def de_la_maladie(nom: str, code: str) -> str:
-    """The disease after "cas": d'infections respiratoires aiguës (IRA), de rougeole (ROUGEOLE)."""
-    nom = nom[:1].lower() + nom[1:]
-    article = "d'" if nom[:1] in "aeéèêiouyh" else "de "
-    return f"{article}{nom} ({code})"
 
 
 def _deces(ligne: dict) -> str:
