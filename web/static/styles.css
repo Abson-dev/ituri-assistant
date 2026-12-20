@@ -117,8 +117,8 @@ table.data tbody tr:nth-child(even) td { background: #F8FAFB; }
 .cautions { margin: .4rem 0; padding: .35rem .7rem; border-left: 3px solid var(--amber); background: var(--amber-pale); border-radius: 0 6px 6px 0; font-size: .82rem; color: var(--ink); }
 .cautions-title { margin: 0 0 .15rem; font-weight: 650; color: var(--amber); }
 .cautions ul { margin: 0; padding-left: 1.2rem; }
-button.trace { margin-top: .4rem; padding: .25rem .6rem; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink-2); font-size: .8rem; }
-button.trace:hover { border-color: var(--accent); color: var(--accent-dark); }
+button.trace, button.report { margin-top: .4rem; padding: .25rem .6rem; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink-2); font-size: .8rem; }
+button.trace:hover, button.report:hover { border-color: var(--accent); color: var(--accent-dark); }
 
 /* Question box */
 .ask { display: flex; gap: .6rem; padding: .8rem 1.5rem 1rem; border-top: 1px solid var(--grid); background: var(--bg); }
@@ -126,6 +126,22 @@ button.trace:hover { border-color: var(--accent); color: var(--accent-dark); }
 .ask textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-pale); }
 .ask button { padding: 0 1.4rem; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; }
 .ask button:disabled { opacity: .55; cursor: wait; }
+
+/* "@" in the question box: the list of the health zones, and the place picked, removable, above the box */
+.ask { position: relative; flex-wrap: wrap; }
+.place-chip { flex: 1 1 100%; display: flex; align-items: center; gap: .3rem; width: fit-content; max-width: 100%; font-size: .8rem; }
+.place-chip span { padding: .15rem .55rem; background: var(--accent-pale); color: var(--accent-dark); border-radius: 999px; font-weight: 650; }
+.place-chip button { padding: 0 .35rem; background: none; border: 0; color: var(--accent-dark); font-size: 1rem; line-height: 1; }
+.places { position: absolute; left: 1.5rem; bottom: calc(100% - .4rem); z-index: 5; min-width: 240px; max-height: 260px; overflow-y: auto; margin: 0; padding: .25rem; list-style: none; background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; box-shadow: 0 6px 24px rgba(37, 36, 79, .18); }
+.places li { padding: .35rem .6rem; border-radius: 6px; cursor: pointer; font-size: .86rem; }
+.places li.on, .places li:hover { background: var(--accent-pale); color: var(--accent-dark); }
+.place-tag { margin: .3rem 0 0; color: var(--muted); font-size: .76rem; text-align: right; }
+
+/* Follow-up questions under an answer, built by the server from its tool calls */
+.followups { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .6rem; }
+.followups-title { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: .76rem; font-weight: 650; }
+.followup { padding: .25rem .65rem; background: var(--surface); border: 1px solid var(--accent); border-radius: 999px; color: var(--accent-dark); font-size: .8rem; text-align: left; }
+.followup:hover { background: var(--accent-pale); }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -189,7 +205,7 @@ button.link:hover { color: var(--side); }
 @media print {
   body { background: #fff; font-size: 11pt; }
   .app { display: block; height: auto; }
-  .side, .ask, .feedback, .table-bar, .welcome, .back, button.trace { display: none !important; }
+  .side, .ask, .feedback, .table-bar, .welcome, .back, button.trace, button.report, .followups { display: none !important; }
   .main, .thread, .info { display: block; height: auto; overflow: visible; }
   .q { background: #fff; color: var(--ink); border: 1px solid var(--grid); }
   .result { box-shadow: none; break-inside: avoid; }

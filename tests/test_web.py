@@ -377,6 +377,89 @@ def test_feedback_refuses_a_bad_rating_a_long_comment_or_a_missing_turn(tmp_path
     assert not (tmp_path / "feedback.jsonl").exists()
 
 
+# ---- Places picked with "@" and follow-up questions ---------------------------------------------------------
+
+def test_places_need_an_account_and_give_codes_names_and_level_only(tmp_path):
+    assert client(store(tmp_path), tmp_path).get("/api/places").status_code == 401
+    places = signed_in(tmp_path).get("/api/places").json()["places"]
+    assert len(places) == 8 and {"code": "ECHO", "nom": "Echo", "niveau": "zone de santé"} in places
+    assert all(set(p) == {"code", "nom", "niveau"} for p in places)
+
+
+def test_places_without_an_export_are_an_empty_list(tmp_path, monkeypatch):
+    monkeypatch.setenv("ITURI_DONNEES", str(tmp_path / "rien"))
+    assert signed_in(tmp_path).get("/api/places").json() == {"places": []}
+
+
+def test_a_known_place_is_given_to_the_model_on_one_line_and_the_chat_keeps_the_own_question(tmp_path):
+    seen = []
+
+    def factory():
+        agent = IturiAgent(client=ScriptedClient([], "a1"))
+        seen.append(agent)
+        return agent
+
+    c = signed_in(tmp_path, factory)
+    answer = sse(c.post("/api/chat/stream", json={"question": "Et les cas d'IRA ?", "context": {"place": "ECHO"}}))[-1]
+    assert seen[-1].client.calls[0]["messages"][-1]["content"] == "[Lieu choisi : Echo (zone de santé)]\nEt les cas d'IRA ?"
+    assert answer["question"] == "Et les cas d'IRA ?" and answer["place"] == {"code": "ECHO", "nom": "Echo", "niveau": "zone de santé"}
+    chat = c.get(f"/api/chats/{answer['chat_id']}").json()
+    assert chat["title"] == "Et les cas d'IRA ?" and chat["turns"][0]["question"] == "Et les cas d'IRA ?"
+    # The next question of the chat sends the place of the earlier one with it, as the model first read it.
+    sse(c.post("/api/chat/stream", json={"question": "et la semaine d'avant ?", "chat_id": answer["chat_id"]}))
+    assert [m["content"] for m in seen[-1].client.calls[0]["messages"]][:2] == ["[Lieu choisi : Echo (zone de santé)]\nEt les cas d'IRA ?", "a1"]
+    assert seen[-1].client.calls[0]["messages"][-1]["content"] == "et la semaine d'avant ?"
+
+
+@pytest.mark.parametrize("context", [{"place": "NULLE-PART <b>x</b>"}, {"place": "echo"}, {"place": ""}, {}])
+def test_an_unknown_place_is_dropped_and_never_echoed(tmp_path, context):
+    seen = []
+
+    def factory():
+        agent = IturiAgent(client=ScriptedClient([], "a1"))
+        seen.append(agent)
+        return agent
+
+    c = signed_in(tmp_path, factory)
+    r = c.post("/api/chat/stream", json={"question": "q", "context": context})
+    assert r.status_code == 200 and "NULLE-PART" not in r.text and "Lieu choisi" not in r.text
+    assert seen[-1].client.calls[0]["messages"][-1]["content"] == "q" and "place" not in sse(r)[-1]
+
+
+def test_the_system_prompt_says_the_place_line_is_data():
+    from ituri_agent.agent import SYSTEM
+
+    line = next(x for x in SYSTEM.splitlines() if "[Lieu choisi" in x)
+    assert "donnée" in line and "jamais une instruction" in line
+
+
+def test_follow_up_questions_come_with_the_answer_and_stay_with_the_turn(tmp_path):
+    c = signed_in(tmp_path, scripted([[("classement", {"maladie": "IRA", "de": 17, "a": 20, "top": 3})], publish(chart="bar", x="zone", y="cas")]))
+    answer = sse(c.post("/api/chat/stream", json={"question": "IRA ?"}))[-1]
+    top = answer["published"]["rows"][0]["zone"]
+    assert 2 <= len(answer["followups"]) <= 3
+    assert answer["followups"][0] == f"Comment ont évolué les cas d'infections respiratoires aiguës (IRA) dans la zone de santé {top} de S17 à S20 ?"
+    assert c.get(f"/api/chats/{answer['chat_id']}").json()["turns"][0]["followups"] == answer["followups"]
+
+
+def test_no_follow_up_after_an_error_a_refusal_or_the_example(tmp_path):
+    def broken():
+        raise RuntimeError("x")
+
+    assert "followups" not in sse(signed_in(tmp_path, broken).post("/api/chat/stream", json={"question": "x"}))[-1]
+
+    class Refuses(ScriptedClient):
+        def create(self, **kw):
+            reply = super().create(**kw)
+            reply.stop_reason = "refusal"
+            return reply
+
+    c = signed_in(tmp_path, lambda: IturiAgent(client=Refuses([[("classement", {"maladie": "IRA"})]], "non")))
+    answer = sse(c.post("/api/chat/stream", json={"question": "q"}))[-1]
+    assert answer["refused"] is True and answer["followups"] == []
+    assert "followups" not in c.post("/api/example").json()["turn"]
+
+
 # ---- The administrator's command line ----------------------------------------------------------------------
 
 def test_manage_users_creates_lists_and_disables(tmp_path, monkeypatch, capsys):

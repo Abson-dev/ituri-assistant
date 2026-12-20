@@ -346,6 +346,21 @@ def build_info() -> dict | None:
             "export": p["export"], "masking_threshold": d.seuil_deces}
 
 
+PLACE_LEVEL = "zone de santé"
+
+
+def places() -> list[dict]:
+    """The places a question can name with "@": the health zones of the export's catalogue, code, name and level only
+    (no population, no value). None without an export, or when the engine refuses it."""
+    if not export_present():
+        return []
+    try:
+        d = ouvrir()
+    except moteur.Erreur:
+        return []
+    return [{"code": str(z["code"]), "nom": str(z["nom"]), "niveau": PLACE_LEVEL} for z in d.catalogue["zones"]]
+
+
 def about_data() -> dict | None:
     """The zones, diseases and weeks of the export, for the "Zones et données" page. Names and populations only."""
     if not export_present():

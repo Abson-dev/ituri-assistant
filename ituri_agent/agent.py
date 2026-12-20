@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, accord, llm, results, tools
+from . import __version__, accord, llm, results, suivis, tools
 from .moteur_skill import REPO, moteur
 
 SETTINGS = llm.settings_from_env(tools.LIMITS["seconds_per_question"])
@@ -71,6 +71,8 @@ class Answer:
     cache_creation_tokens: int = 0
     # The reference documents the answer cites (tools.cited_documents): title, organisation, year, pages, link.
     documents: list[dict] = field(default_factory=list)
+    # Two or three follow-up questions built by the server from the tool calls (suivis.py), none after a refusal.
+    followups: list[str] = field(default_factory=list)
 
 
 def tool_specs() -> list[dict]:
@@ -107,6 +109,18 @@ def verify(text: str, question: str) -> dict:
     else:
         out = moteur.verifier_chiffres(text, [], question, [r for _, r in moteur.charger_recherches(searches)])
     return {"ids": ids, "recherches": searches, **{k: out[k] for k in VERIFICATION_KEYS}, "corrige": False}
+
+
+def followups() -> list[str]:
+    """The follow-up questions of this question's tool calls and results (suivis.py): disease names and weeks from the
+    export, nothing else."""
+    try:
+        d = tools.donnees()
+        maladies, semaine_max = {c: m["nom"] for c, m in d.maladies.items()}, d.semaine_max
+    except moteur.Erreur:
+        maladies, semaine_max = {}, None
+    publie = tools.PUBLISHED[0].get("result_id") if tools.PUBLISHED else None
+    return suivis.proposer(list(tools.RESULTS.values()), list(tools.TRACE), maladies, semaine_max, publie)
 
 
 def provenance(model: str, provider: str) -> dict:
@@ -186,7 +200,7 @@ class IturiAgent:
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS)
         return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
                       provenance(self.provider.model, self.provider.name), list(tools.OUTPUTS), usage.cache_read_tokens, usage.cache_creation_tokens,
-                      tools.cited_documents(text))
+                      tools.cited_documents(text), [] if refused else followups())
 
     def _correct(self, messages, last, text, checked, question, specs, add) -> tuple[str, dict]:
         """Ask the model once to rewrite an answer whose stated change contradicts its figures. The rewrite is kept only

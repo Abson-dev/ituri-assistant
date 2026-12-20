@@ -85,8 +85,10 @@
       </section>
       <section id="thread" class="thread" aria-live="polite"></section>
       <form id="ask" class="ask">
+        <div id="place-chip" class="place-chip" hidden></div>
         <label for="question" class="sr-only">Votre question</label>
-        <textarea id="question" rows="2" maxlength="2000" placeholder="Posez une question sur une maladie, une zone de santé, une semaine…"></textarea>
+        <textarea id="question" rows="2" maxlength="2000" placeholder="Posez une question sur une maladie, une zone de santé (@ pour la choisir), une semaine…" aria-autocomplete="list" aria-controls="places" aria-expanded="false"></textarea>
+        <ul id="places" class="places" role="listbox" aria-label="Zones de santé" hidden></ul>
         <button id="send" type="submit">Envoyer</button>
       </form>
     </main>
