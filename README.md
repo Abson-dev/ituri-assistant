@@ -4,7 +4,7 @@
 
 Question-and-answer agent for the Ituri epidemiological surveillance data. Work in progress, on synthetic data only.
 
-There are two ways to use it, over the same engine (`.claude/skills/ituri-surveillance/scripts/ituri.py`), so the masking, the agreement lock and the figure check are the same code: a **Claude Code skill**, for someone who works in Claude Code with a subscription, and a **web app** in French, with individual accounts, for colleagues who use a browser.
+There are three ways to use it, over the same engine (`.claude/skills/ituri-surveillance/scripts/ituri.py`), so the masking, the agreement lock and the figure check are the same code: a **Claude Code skill**, for someone who works in Claude Code with a subscription, a **web app** in French, with individual accounts, for colleagues who use a browser, and an **MCP server** for Claude Desktop or any other MCP client ([below](#use-it-over-mcp)).
 
 The design is inspired by [eurostat-assistant](https://github.com/ainergy-hub/eurostat-assistant): the model chooses data through limited tools, and the server validates what is published.
 
@@ -134,6 +134,33 @@ The web app reaches the model through `ituri_agent/llm.py`, the provider layer o
 | `ITURI_AGENT_TIMEOUT`, `ITURI_AGENT_EFFORT` | seconds per request; effort (Anthropic only) |
 
 No local model has been tested: answer quality with one is unknown until it is evaluated. With real data, the agreement must also allow the provider: `allowed_model_providers` in `accord.local.json` lists `"anthropic"` and/or `"local"` (a model served on this computer, or on a host listed in `local_model_hosts`). An agreement without the list allows Anthropic only. The app refuses to start, and the agent to answer, on real data with a provider the agreement does not allow.
+
+## Use it over MCP
+
+[`mcp_server.py`](mcp_server.py) serves the web app's tools (`catalogue`, `situation`, `serie`, `classement`, `qualite`, `verifier`, `search_documents`, `list_documents`) over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. The tools call the skill's engine, so the masking, the allowed columns, the agreement lock and the stored results are the same, and `verifier` checks the figures of a draft answer. Each result is the engine's JSON, with its provenance, followed by the cautions for the reader, since no web app is there to show them. The server gives the client short answering rules in French (its instructions) and the web app's full rules as the prompt `ituri_regles`. There is no `publish_result`: the client's model shows the rows itself.
+
+```
+pip install -r requirements.txt
+python demo/creer_demo.py                       # the invented export in data/demo
+```
+
+Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
+
+```json
+{
+  "mcpServers": {
+    "ituri-surveillance": {
+      "command": "C:\\path\\to\\python.exe",
+      "args": ["C:\\path\\to\\ituri-assistant\\mcp_server.py"],
+      "env": { "ITURI_DONNEES": "C:\\path\\to\\ituri-assistant\\data\\demo" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add ituri-surveillance -- python mcp_server.py`, from the root of this repository (the skill in `.claude/skills/` already works there without it).
+
+**Real data** are served only while the agreement is valid, as for the skill and the web app, and only when the configuration also says which model provider the client sends the results to: `"ITURI_MCP_CLIENT_PROVIDER": "anthropic"` for Claude Desktop or Claude Code, `"local"` for a model on the premises. It must be in the agreement's `allowed_model_providers` (Anthropic only when the list is absent). The server cannot see the client's model, so this is the declaration of the person who sets it up: do not connect the server to a client whose model the agreement does not cover. The client keeps its own history of the results it received, outside this app's state folder.
 
 ## Export the tables
 
