@@ -32,7 +32,7 @@ from pydantic import BaseModel
 AGENT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from accounts import AccountError, Accounts, default_state  # noqa: E402
+from accounts import AccountError, Accounts, default_state, model_question  # noqa: E402
 
 from ituri_agent import __version__, accord, llm, tools  # noqa: E402
 from ituri_agent.moteur_skill import moteur  # noqa: E402
@@ -47,9 +47,15 @@ CSP = "; ".join(["default-src 'self'", "script-src 'self'", "style-src 'self' 'u
 NO_EXPORT = "Export introuvable : lancer export/exporter.R (export synthétique du pipeline) ou python demo/creer_demo.py (démo inventée)."
 
 
+class Context(BaseModel):
+    # The code of a place picked with "@" in the question box; checked against the export's places, dropped if unknown.
+    place: str = ""
+
+
 class Chat(BaseModel):
     question: str
     chat_id: str | None = None
+    context: Context | None = None
 
 
 class Login(BaseModel):
@@ -196,6 +202,12 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         return {"locked": False, "user": u, "has_api_key": has_api_key(), "data": tools.build_info(), "no_export": NO_EXPORT,
                 "tools": [t.name for t in tools.TOOLS], "limits": tools.LIMITS, "usage": accounts.usage(u)}
 
+    @app.get("/api/places")
+    def places(request: Request):
+        """The places the question box offers after "@": the health zones of the export, code, name and level only."""
+        user_of(request)
+        return {"places": tools.places()}
+
     # ---- Help pages and the fixed example -------------------------------------------------------------------
 
     @app.get("/api/about")
@@ -279,17 +291,22 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
             busy.release()
             raise HTTPException(429, refusal + " L'exemple fixe reste disponible.")
         events: queue.Queue = queue.Queue()
+        # A place picked with "@" counts only if the export knows its code: anything else is dropped, never echoed.
+        wanted = body.context.place.strip() if body.context else ""
+        place = next((p for p in tools.places() if p["code"] == wanted), None) if wanted else None
 
         def work():
             turn = {"question": question, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            if place:
+                turn["place"] = place
             try:
                 agent = agent_factory()
                 # The history comes from the server's copy of the chat, not from the browser.
                 agent.history = accounts.history(u, body.chat_id)
-                a = agent.ask(question, on_event=events.put)
+                a = agent.ask(model_question(turn), on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, input_tokens=a.input_tokens,
                             output_tokens=a.output_tokens, refused=a.refused, verification=a.verification, provenance=a.provenance,
-                            tool_outputs=a.tool_outputs, caveats=a.caveats, documents=a.documents)
+                            tool_outputs=a.tool_outputs, caveats=a.caveats, documents=a.documents, followups=a.followups)
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})

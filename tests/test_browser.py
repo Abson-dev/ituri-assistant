@@ -44,12 +44,18 @@ CASES = {
 }
 
 
+# The questions as the model received them, place line included.
+ASKED = []
+
+
 class Router(IturiAgent):
     def __init__(self):
         super().__init__(client=ScriptedClient([]))
 
     def ask(self, question, on_event=None):
-        key = next(k for k in CASES if k in question)
+        ASKED.append(question)
+        # A follow-up question names no case: it gets the plain one.
+        key = next((k for k in CASES if k in question), "peu")
         self.client.script, self.client.answer = CASES[key]
         if key == "sens":
             self.client.answer = contradicted()
@@ -271,6 +277,7 @@ def test_feedback_on_an_answer(page):
 
 def test_history_survives_a_reload(page):
     ask(page, "classement")
+    page.wait_for_selector(".history li")  # the list is reloaded just after the answer shows
     assert page.locator(".history li").count() == 1
     page.reload()
     page.wait_for_selector(".history li")
@@ -340,3 +347,87 @@ def test_the_cited_documents_are_listed_with_their_link_and_their_figures_kept_a
     assert "Chiffres tirés des documents cités, pas des tables" in check and "80 %" in check
     assert "Documents : index du" in turn.locator(".a > .provenance").text_content()
     assert not page.problems and not page.outside
+
+
+def report_of(page, turn):
+    with page.expect_download() as d:
+        turn.locator("button.report").click()
+    return d.value.suggested_filename, Path(d.value.path()).read_text(encoding="utf-8-sig")
+
+
+def test_the_report_of_an_answer_is_one_offline_html_file_without_script(page, browser):
+    turn = ask(page, "classement")
+    turn.locator(".chart svg").first.wait_for(timeout=10000)
+    name, html = report_of(page, turn)
+    assert re.fullmatch(r"ituri-reponse-\d{4}-\d{2}-\d{2}-1\.html", name)
+    assert html.startswith("<!doctype html>") and "<script" not in html.lower()
+    assert """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">""" in html
+    assert "DONNÉES SYNTHÉTIQUES" in html and "<strong>Echo en tête.</strong>" in html and "<svg" in html
+    for part in ("Question", "Réponse", "À lire avec prudence", "Contrôle des chiffres", "Provenance", "Appels d'outils", "publish_result", "dededededede"):
+        assert part in html, part
+    # Opened on its own, it shows the whole table and the chart, and asks for nothing outside the file.
+    shown = browser.new_context().new_page()
+    outside = []
+    shown.on("request", lambda r: outside.append(r.url) if not r.url.startswith(("data:", "about:")) else None)
+    shown.set_content(html)
+    assert shown.locator("table.data tbody tr").count() == 5 and shown.locator(".chart svg").count() == 1
+    assert shown.locator(".cautions li").count() >= 1 and shown.locator("details.sources[open]").count() == 1
+    assert not outside and not page.problems and not page.outside
+    shown.context.close()
+
+
+def test_the_report_escapes_the_answer_text(page, browser):
+    turn = ask(page, "attaque")
+    _, html = report_of(page, turn)
+    assert "<img" not in html and "<script" not in html.lower() and "&lt;img src=x" in html and "&lt;script&gt;" in html
+    shown = browser.new_context().new_page()
+    shown.set_content(html)
+    assert shown.locator("img, script").count() == 0 and shown.evaluate("window.INJECTED") is None
+    assert shown.locator(".answer-text strong").text_content() == "simple" and "DONNÉES SYNTHÉTIQUES" in shown.locator(".banner").text_content()
+    shown.context.close()
+
+
+def test_follow_up_questions_are_buttons_that_ask_them(page):
+    turn = ask(page, "classement")
+    buttons = turn.locator(".followups button")
+    assert 2 <= buttons.count() <= 3
+    first = buttons.first.text_content()
+    assert first.startswith("Comment ont évolué les cas d'infections respiratoires aiguës (IRA) dans la zone de santé")
+    buttons.first.click()
+    page.locator(".turn .a").nth(1).wait_for(timeout=15000)
+    assert page.locator(".turn .q").nth(1).text_content() == first and ASKED[-1] == first
+    assert page.locator(".turn").count() == 2 and not page.problems
+
+
+def test_at_opens_the_places_and_the_place_picked_goes_with_the_question(page):
+    page.wait_for_selector("#app:not([hidden])")
+    box, listbox = page.locator("#question"), page.locator("#places")
+    box.click()
+    box.press_sequentially("classement @ÉC")  # accents and case ignored
+    listbox.wait_for()
+    assert listbox.locator("li").count() == 1 and listbox.locator("li").first.text_content().startswith("Echo")
+    box.press("Escape")
+    assert listbox.is_hidden()
+    box.press("Backspace")
+    listbox.wait_for()
+    assert listbox.locator("li").count() >= 2  # "@É": every zone whose name or code holds an e
+    box.press("ArrowDown")
+    box.press("ArrowUp")
+    first = listbox.locator("li").first.locator("span").first.text_content()
+    box.press("Tab")
+    assert listbox.is_hidden() and box.input_value() == f"classement {first} "
+    chip = page.locator("#place-chip")
+    assert chip.is_visible() and f"Lieu : {first} (zone de santé)" in chip.text_content()
+    chip.locator("button").click()
+    assert chip.is_hidden()
+    box.fill("")
+    box.press_sequentially("classement @ech")
+    listbox.wait_for()
+    box.press("Enter")
+    assert box.input_value() == "classement Echo " and chip.is_visible()
+    box.press("Enter")
+    page.locator(".turn .a").first.wait_for(timeout=15000)
+    assert ASKED[-1] == "[Lieu choisi : Echo (zone de santé)]\nclassement Echo"
+    turn = page.locator(".turn").last
+    assert turn.locator(".q").text_content() == "classement Echo" and turn.locator(".place-tag").text_content() == "Lieu choisi : Echo (zone de santé)"
+    assert chip.is_hidden() and not page.problems and not page.outside

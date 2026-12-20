@@ -36,6 +36,19 @@ def default_state() -> Path:
     return Path.home() / ".ituri-assistant"
 
 
+# The place picked with "@" in the question box, given to the model on one line before the question. The saved chat
+# keeps the person's own question and the place apart.
+PLACE_LINE = "[Lieu choisi : {nom} ({niveau})]"
+
+
+def model_question(turn: dict) -> str:
+    """The question as the model receives it: the person's own question, after the line of the place picked, if any."""
+    place = turn.get("place")
+    if isinstance(place, dict) and place.get("nom") and place.get("niveau"):
+        return PLACE_LINE.format(nom=place["nom"], niveau=place["niveau"]) + "\n" + turn["question"]
+    return turn["question"]
+
+
 def load_limits() -> dict:
     return json.loads((REPO / "limits.json").read_text(encoding="utf-8"))
 
@@ -326,7 +339,7 @@ class Accounts:
         n, chars = self.lim["max_history_turns"], self.lim["max_history_chars"]
         out = []
         for t in self._model_turns(c)[-n:]:
-            out += [{"role": "user", "content": t["question"][:chars]}, {"role": "assistant", "content": t["text"][:chars]}]
+            out += [{"role": "user", "content": model_question(t)[:chars]}, {"role": "assistant", "content": t["text"][:chars]}]
         return out
 
     @staticmethod

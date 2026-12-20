@@ -10,6 +10,10 @@
   ];
   // chats: the account's chat list from the server; current: the open chat {id, title, turns}.
   let chats = [], current = null, running = false, limits = {}, threshold = null;
+  // places: the health zones the "@" list offers (/api/places); place: the one picked for the next question.
+  let places = [], place = null, matches = [], active = 0;
+  // The Vega view of each answer's chart on screen, for the chart of its downloadable report.
+  const views = new WeakMap();
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   // Small safe renderer: headings, lists, tables, bold and inline code, built as DOM nodes.
@@ -233,6 +237,125 @@
     return b;
   }
 
+  // One standalone HTML file for an answer, to keep, send or print: what the screen shows under it, built from the entry
+  // in memory with the same builders (text nodes only, so the serializer escapes everything), the chart as the SVG of
+  // its Vega view, and no script at all; its own Content-Security-Policy forbids any.
+  const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+  const REPORT_CSS = `
+body { margin: 2rem auto; max-width: 960px; padding: 0 1.2rem; color: #1E1F2B; font: 14px/1.5 "Segoe UI", Roboto, Arial, sans-serif; }
+h1 { margin: 0 0 .2rem; color: #25244F; font-size: 1.4rem; } h2 { margin: 1.4rem 0 .4rem; color: #25244F; font-size: 1.05rem; }
+.muted { color: #646878; font-size: .82rem; } .banner { padding: .5rem .8rem; background: #FFF7E0; color: #7A5A08; border-radius: 6px; font-weight: 650; }
+.q { padding: .5rem .8rem; background: #EEEEF8; border-radius: 8px; white-space: pre-wrap; }
+.answer-text p, .answer-text ul, .answer-text ol { margin: 0 0 .6rem; } .answer-text p.answer-sources { color: #646878; font-size: .8rem; border-top: 1px solid #E2E2EC; padding-top: .4rem; }
+code { background: #EEEEF8; color: #3A3982; padding: 0 .25rem; border-radius: 4px; font-size: .86em; overflow-wrap: anywhere; }
+table { border-collapse: collapse; margin: .4rem 0 .8rem; font-size: .82rem; font-variant-numeric: tabular-nums; }
+th, td { border: 1px solid #E2E2EC; padding: .2rem .5rem; text-align: left; } th { background: #F4F4F8; } td.num { text-align: right; }
+.chart svg { max-width: 100%; height: auto; } .note, .ranges-note, .provenance { color: #474A5A; font-size: .8rem; overflow-wrap: anywhere; }
+.cautions { padding: .35rem .7rem; border-left: 3px solid #7A5A08; background: #FFF7E0; font-size: .84rem; } .cautions-title { margin: 0; font-weight: 650; color: #7A5A08; }
+.grounding { padding: .3rem .6rem; border-radius: 6px; font-size: .84rem; } .grounding.ok { background: #EEEEF8; color: #3A3982; } .grounding.warn { background: #FFF7E0; color: #7A5A08; }
+.documents { padding: .4rem .7rem; border-left: 3px solid #3A3982; background: #EEEEF8; font-size: .85rem; } .documents-title { margin: 0; font-weight: 650; }
+.sources summary { font-weight: 650; } .sources { font-size: .82rem; }
+@media print { body { margin: 0; max-width: none; font-size: 10pt; } table { font-size: 8pt; } tr, .chart, .cautions, .grounding { break-inside: avoid; } h2 { break-after: avoid; } }
+`;
+  const DATA_BANNERS = { synthetiques: "DONNÉES SYNTHÉTIQUES : aucune valeur n'est réelle.",
+    reelles: "DONNÉES RÉELLES : à vérifier par une personne, à ne pas diffuser sans validation." };
+
+  // The SVG of a chart, parsed as data and kept only as drawing: no script, no foreign content, no event handler, no
+  // link out of the file.
+  function safeSvg(text) {
+    const svg = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+    if (!svg || svg.nodeName.toLowerCase() !== "svg") return null;
+    svg.querySelectorAll("script, foreignObject, iframe, a, use, image").forEach((n) => n.remove());
+    [svg, ...svg.querySelectorAll("*")].forEach((n) => [...n.attributes].forEach((a) => {
+      if (/^on/i.test(a.name) || (/href$/i.test(a.name) && !a.value.startsWith("#"))) n.removeAttribute(a.name);
+    }));
+    return svg;
+  }
+  function reportTable(pub) {
+    const t = el("table", "data"), head = t.createTHead().insertRow(), body = t.createTBody();
+    pub.columns.forEach((c) => head.append(el("th", "", c.replace(/_/g, " "))));
+    pub.rows.forEach((r) => {
+      const tr = body.insertRow();
+      pub.columns.forEach((c) => { const td = tr.insertCell(); td.textContent = fmt(r[c]); if (typeof r[c] === "number") td.className = "num"; });
+    });
+    return t;
+  }
+  async function reportHtml(entry) {
+    const when = String(entry.at || new Date().toISOString()).slice(0, 16).replace("T", " ");
+    const doc = document.implementation.createHTMLDocument(`Ituri : réponse du ${when}`);
+    doc.documentElement.lang = "fr";
+    const charset = doc.createElement("meta"), csp = doc.createElement("meta"), viewport = doc.createElement("meta"), style = doc.createElement("style");
+    charset.setAttribute("charset", "utf-8");
+    csp.httpEquiv = "Content-Security-Policy"; csp.content = REPORT_CSP;
+    viewport.name = "viewport"; viewport.content = "width=device-width, initial-scale=1";
+    style.textContent = REPORT_CSS;
+    doc.head.prepend(charset, csp, viewport);
+    doc.head.append(style);
+    const b = doc.body, banner = DATA_BANNERS[(entry.provenance || {}).donnees];
+    if (banner) b.append(el("p", "banner", banner));
+    b.append(el("h1", "", "Assistant de surveillance de l'Ituri"), el("p", "muted", `Réponse du ${when} (UTC), rapport téléchargé de l'application web.`));
+    if (entry.example) b.append(el("p", "muted", "Exemple : écrit par le serveur à partir des tables, sans modèle."));
+    b.append(el("h2", "", "Question"), el("p", "q", entry.question));
+    if (entry.place) b.append(el("p", "muted", `Lieu choisi : ${entry.place.nom} (${entry.place.niveau})`));
+    b.append(el("h2", "", "Réponse"));
+    const text = el("div", "answer-text");
+    if (entry.text) markdown(text, entry.text); else text.append(el("p", "muted", "Pas de réponse écrite du modèle."));
+    b.append(text);
+    const pub = entry.published;
+    if (pub) {
+      b.append(el("h2", "", pub.title));
+      const view = views.get(entry);
+      if (view) {
+        const svg = await view.toSVG().then(safeSvg).catch(() => null);
+        if (svg) { const c = el("div", "chart"); c.append(svg); b.append(c); }
+      }
+      if (pub.note) b.append(el("p", "note", pub.note));
+      b.append(reportTable(pub));
+      if (pub.columns.some((c) => /_cellules_masquees$/.test(c))) b.append(el("p", "ranges-note", "Décès vides : total qui inclut des semaines aux décès masqués, donné entre les colonnes _min et _max."));
+      const tp = tableProvenance(pub);
+      if (tp) b.append(tp);
+    }
+    const k = cautions(entry);
+    if (k) b.append(el("h2", "", "À lire avec prudence"), k);
+    const g = verification(entry);
+    if (g) b.append(el("h2", "", "Contrôle des chiffres"), g);
+    const docs = documentsCited(entry);
+    if (docs) b.append(el("h2", "", "Documents cités"), docs);
+    const prov = answerProvenance(entry);
+    if (prov) b.append(el("h2", "", "Provenance"), prov);
+    const calls = sources(entry);
+    calls.open = true;
+    b.append(el("h2", "", "Appels d'outils"), calls);
+    return "<!doctype html>\n" + doc.documentElement.outerHTML + "\n";
+  }
+  function reportButton(entry, index) {
+    const b = el("button", "report", "Télécharger le rapport (HTML)");
+    b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const day = String(entry.at || new Date().toISOString()).slice(0, 10);
+        download(`ituri-reponse-${day}-${index + 1}.html`, await reportHtml(entry), "text/html");
+      } finally { b.disabled = false; }
+    };
+    return b;
+  }
+
+  // Two or three questions to go further, built by the server from the tool calls of the answer: a click asks one.
+  function followupsBox(entry) {
+    const list = entry.followups || [];
+    if (!list.length) return null;
+    const box = el("div", "followups");
+    box.append(el("p", "followups-title", "Pour aller plus loin"));
+    list.forEach((q) => {
+      const b = el("button", "followup", q);
+      b.type = "button";
+      b.onclick = () => { if (running) return; $("question").value = q; ask(q); $("question").value = ""; };
+      box.append(b);
+    });
+    return box;
+  }
+
   // An opinion on the answer: kept with the account on the server, to find weak answers and new evaluation questions.
   function feedbackBox(entry, index) {
     const box = el("div", "feedback");
@@ -270,6 +393,7 @@
   function renderTurn(entry, index) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
+    if (entry.place) turn.append(el("p", "place-tag", `Lieu choisi : ${entry.place.nom} (${entry.place.niveau})`));
     if (entry.example) turn.append(el("p", "example-tag", "Exemple · écrit par le serveur à partir des tables, sans modèle"));
     const a = el("div", "a");
     if (entry.error) a.append(el("p", "error", entry.error));
@@ -285,7 +409,8 @@
         if (pub.chart) {
           const c = el("div", "chart");
           r.append(c);
-          requestAnimationFrame(() => window.ituriChart.draw(c, pub).catch(() => c.replaceWith(el("p", "error", "Le graphique n'a pas pu être dessiné ; le tableau ci-dessous donne les chiffres."))));
+          requestAnimationFrame(() => window.ituriChart.draw(c, pub).then((view) => { if (view) views.set(entry, view); })
+            .catch(() => c.replaceWith(el("p", "error", "Le graphique n'a pas pu être dessiné ; le tableau ci-dessous donne les chiffres."))));
         }
         if (pub.note) r.append(el("p", "note", pub.note));
         r.append(table(pub));
@@ -306,6 +431,9 @@
       if (prov) a.append(prov);
       a.append(sources(entry));
       if (entry.tool_calls && entry.tool_calls.length) a.append(traceButton(entry));
+      a.append(reportButton(entry, index));
+      const next = followupsBox(entry);
+      if (next) a.append(next);
       a.append(feedbackBox(entry, index));
     }
     turn.append(a);
@@ -361,7 +489,7 @@
     paintAll();
   }
 
-  async function ask(question) {
+  async function ask(question, chosen) {
     if (running) return;
     if (!current) current = { id: null, title: question.slice(0, 60), turns: [] };
     running = true;
@@ -369,6 +497,7 @@
     $("welcome").hidden = true; $("info").hidden = true; $("thread").hidden = false;
     const live = el("article", "turn");
     live.append(el("div", "q", question));
+    if (chosen) live.append(el("p", "place-tag", `Lieu choisi : ${chosen.nom} (${chosen.niveau})`));
     const steps = el("ol", "steps");
     const wait = el("p", "working", "Recherche en cours…");
     live.append(wait, steps);
@@ -377,7 +506,7 @@
     const entry = { question, tool_calls: [] };
     let answered = false;
     try {
-      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id }) });
+      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id, ...(chosen ? { context: { place: chosen.code } } : {}) }) });
       if (res.status === 401) { boot(); throw new Error("Votre session a pris fin : reconnectez-vous."); }
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || `Le serveur a répondu ${res.status}.`); }
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -549,15 +678,85 @@
     });
     showUsage(status.usage);
     current = null;
+    place = null; paintChip();
+    api("/api/places").then((j) => { places = j.places || []; }).catch(() => { places = []; });
     paintAll();
     loadChats();
   }
 
+  // "@" in the question box opens the list of the health zones of the export, accents and case ignored. Picking one
+  // writes its name in the question and keeps it in a removable chip above the box; it goes with the next question.
+  const fold = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  function atToken() {
+    const box = $("question"), before = box.value.slice(0, box.selectionStart);
+    const m = before.match(/(?:^|\s)@([^@\n]{0,40})$/);
+    return m ? { start: before.length - m[1].length - 1, text: m[1] } : null;
+  }
+  function closePlaces() {
+    matches = [];
+    $("places").hidden = true; $("places").textContent = "";
+    $("question").setAttribute("aria-expanded", "false"); $("question").removeAttribute("aria-activedescendant");
+  }
+  function paintPlaces() {
+    const t = atToken();
+    if (!t || !places.length) { closePlaces(); return; }
+    const q = fold(t.text.trim());
+    const found = places.filter((p) => fold(p.nom).includes(q) || fold(p.code).includes(q));
+    matches = found.filter((p) => fold(p.nom).startsWith(q)).concat(found.filter((p) => !fold(p.nom).startsWith(q))).slice(0, 8);
+    if (!matches.length) { closePlaces(); return; }
+    active = Math.min(active, matches.length - 1);
+    const ul = $("places");
+    ul.textContent = "";
+    matches.forEach((p, i) => {
+      const li = el("li", i === active ? "on" : "");
+      li.id = `place-${i}`; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === active));
+      li.append(el("span", "", p.nom), el("span", "muted", ` · ${p.niveau}`));
+      li.onmousedown = (e) => { e.preventDefault(); pickPlace(p); };
+      ul.append(li);
+    });
+    ul.hidden = false;
+    $("question").setAttribute("aria-expanded", "true"); $("question").setAttribute("aria-activedescendant", `place-${active}`);
+  }
+  function pickPlace(p) {
+    const box = $("question"), t = atToken();
+    if (t) {
+      const end = box.selectionStart;
+      box.value = box.value.slice(0, t.start) + p.nom + " " + box.value.slice(end);
+      const caret = t.start + p.nom.length + 1;
+      box.setSelectionRange(caret, caret);
+    }
+    place = p;
+    paintChip(); closePlaces(); box.focus();
+  }
+  function paintChip() {
+    const chip = $("place-chip");
+    chip.textContent = "";
+    chip.hidden = !place;
+    if (!place) return;
+    const x = el("button", "", "×");
+    x.type = "button"; x.title = "Retirer ce lieu"; x.setAttribute("aria-label", `Retirer le lieu ${place.nom}`);
+    x.onclick = () => { place = null; paintChip(); $("question").focus(); };
+    chip.append(el("span", "", `Lieu : ${place.nom} (${place.niveau})`), x);
+  }
+
   document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
   $("info-back").onclick = () => paintAll();
-  $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q) { $("question").value = ""; ask(q); } });
-  $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
-  $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };
+  $("ask").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $("question").value.trim();
+    if (q && !running) { const chosen = place; $("question").value = ""; place = null; paintChip(); closePlaces(); ask(q, chosen); }
+  });
+  $("question").addEventListener("keydown", (e) => {
+    if (matches.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length; paintPlaces(); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickPlace(matches[active]); return; }
+      if (e.key === "Escape") { e.preventDefault(); closePlaces(); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); }
+  });
+  $("question").addEventListener("input", () => { active = 0; paintPlaces(); });
+  $("question").addEventListener("blur", closePlaces);
+  $("new-chat").onclick = () => { if (!running) { current = null; place = null; paintChip(); paintAll(); $("question").focus(); } };
   $("lock").addEventListener("submit", async (e) => {
     e.preventDefault();
     const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
